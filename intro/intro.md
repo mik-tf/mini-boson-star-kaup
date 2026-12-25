@@ -2,7 +2,7 @@
 title: "When does a self-gravitating quantum cloud tip over? An introduction to mini-boson star stability"
 description: "A plain-language companion introduction to Radial stability of four-dimensional mini-boson stars across the Kaup mass."
 author: "Michaël Perreault"
-date: "2026-12-24"
+date: "2026-12-25"
 format: "article"
 mainfont: "Latin Modern Roman"
 mainfontoptions: "SmallCapsFont=Latin Modern Roman Caps"
@@ -27,7 +27,7 @@ Michaël Perreault, ORCID 0009-0003-0017-7658, Independent researcher.
 
 **Keywords.** boson stars; Kaup mass; gravitational stability; Einstein-Klein-Gordon equations; Sturm-Liouville theory; interval arithmetic; computer-assisted proof.
 
-*Version 1.0, 2026-12-24. This text is licensed under CC BY 4.0.*
+*Version 1.0.1, 2026-12-25. DOI: [10.5281/zenodo.25620866](https://doi.org/10.5281/zenodo.25620866). This text is licensed under CC BY 4.0.*
 
 # Clouds held together by gravity {#sec.clouds}
 

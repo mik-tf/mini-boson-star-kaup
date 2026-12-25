@@ -2,7 +2,7 @@
 title: "Radial stability of four-dimensional mini-boson stars across the Kaup mass"
 author: "Michaël Perreault"
 description: "A computer-assisted proof that the ground-state branch of four-dimensional mini-boson stars is radially linearly stable on the entire sub-Kaup interval up to the unique simple Kaup turning point and has exactly one exponentially growing radial mode above it up to central amplitude 0.400."
-date: "2026-12-24"
+date: "2026-12-25"
 format: "article"
 toc: false
 mainfont: "Latin Modern Roman"
@@ -32,7 +32,7 @@ Michaël Perreault, ORCID 0009-0003-0017-7658, Independent researcher.
 
 **Keywords.** mini-boson stars, Kaup mass, Einstein-Klein-Gordon equations, radial linear stability, Sturm-Liouville Morse index, computer-assisted proof, interval arithmetic.
 
-*Version 1.0, 2026-12-24. CC BY 4.0.*
+*Version 1.0.1, 2026-12-25. DOI: [10.5281/zenodo.25620866](https://doi.org/10.5281/zenodo.25620866). CC BY 4.0.*
 
 # Introduction {#sec.intro}
 
@@ -446,7 +446,7 @@ Three scope boundaries apply to these results. First, Theorems 1.1, 1.2, and 1.3
 
 # Code and data {#sec.code}
 
-The code and data are archived at https://github.com/mik-tf/mini-boson-star-kaup; the archived DOI is added in version 1.0.1. Verification rests on symbolic computer algebra, strict IEEE-754 binary64 C99 interval arithmetic, and built-in negative control checks.
+The code and data are archived at https://github.com/mik-tf/mini-boson-star-kaup (DOI: 10.5281/zenodo.25620866). Verification rests on symbolic computer algebra, strict IEEE-754 binary64 C99 interval arithmetic, and built-in negative control checks.
 
 The symbolic verification script `code/derive_puls_coeffs.py` (SymPy) checks all 72 background, linearization, Plücker, conformal-rescaling, CARE, static-tangent, and turning-point Wronskian identities with exact zero symbolic residual (`results/derive_puls_coeffs.txt`). Both C99 interval certifiers (`code/mbs_kaup_cert.c` and `code/mbs_branch_cert.c`) are compiled with `gcc` using strict IEEE-754 binary64 flags:
 ```bash

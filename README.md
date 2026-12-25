@@ -2,7 +2,9 @@
 
 Michaël Perreault (ORCID 0009-0003-0017-7658), Independent researcher
 
-Version 1.0, 2026-12-24.
+Version 1.0.1, 2026-12-25.
+
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25620866.svg)](https://doi.org/10.5281/zenodo.25620866)
 
 A computer-assisted proof that the ground-state family of four-dimensional spherically symmetric mini-boson stars transitions from radial linear stability to a single unstable mode across the Kaup mass maximum, with zero gap on central amplitudes `(0, 0.400]`.
 
