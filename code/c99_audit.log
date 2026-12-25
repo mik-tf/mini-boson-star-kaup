@@ -1,0 +1,14 @@
+compiler: gcc (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0
+flags: -std=c99 -Wall -Wextra -Werror -ffp-contract=off -frounding-math -fno-fast-math -mno-fma -fno-builtin
+shards: 8
+-O0 == -O2 (byte-identical SHA-256) on mbs_kaup_cert and mbs_branch_cert
+kaup_O0: FMA=0 fma=0 hwsqrt=0 x87=0 libm=0
+kaup_O2: FMA=0 fma=0 hwsqrt=0 x87=0 libm=0
+branch_O0: FMA=0 fma=0 hwsqrt=0 x87=0 libm=0
+branch_O2: FMA=0 fma=0 hwsqrt=0 x87=0 libm=0
+43a59a4ac03d4e284ad7093acd4bd14247dc74838643992f0492268c69b7899a  code/derive_puls_coeffs.py
+8de51ce733c7cca14aa98c59504cd7709f92e01862e6b1705bcc5f4ccb0c8dd0  code/mbs_kaup_cert.c
+9f4b4264c31dd9c49253c3646ac8db436fe2fb22b44e73f59604fd759dee8870  code/mbs_branch_cert.c
+18d4cb5d5d7b65ec3221efaa78f0a4083c770082f7d415e9a44b8ca68ca14fee  results/results_cert.txt
+972c9a6d3799297c9ff3ae78732b663c886b95f53e2075eb35fe104d27b727e4  results/results_branch_cert.txt
+74f3625646c9e1fd48704b3cc27c827a883c0738afc584e2c0300239370bf8a2  results/results_branch_spot.txt

@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Build mbs_kaup_cert.c and mbs_branch_cert.c at -O0 and -O2, run both
+# (sharded deterministically for the continuous branch cover), require
+# byte-identical -O0 == -O2 outputs, and audit machine code for
+# zero-libm, zero-FMA, zero-hwsqrt, zero-x87 on all 4 binaries.
+set -euo pipefail
+cd "$(dirname "$0")"
+CC=${CC:-gcc}
+SHARDS=${SHARDS:-8}
+mkdir -p build ../results
+FLAGS="-std=c99 -Wall -Wextra -Werror -ffp-contract=off -frounding-math -fno-fast-math -mno-fma -fno-builtin"
+
+PYTHON=${PYTHON:-python3}
+# 0. Symbolic CAS verification (72 exact zero-residual identities)
+$PYTHON derive_puls_coeffs.py > ../results/derive_puls_coeffs.txt
+tail -n 1 ../results/derive_puls_coeffs.txt | grep -qx 'ALL SYMBOLIC CAS DERIVATIONS PASSED WITH EXACT ZERO RESIDUAL.'
+
+for O in O0 O2; do
+  $CC $FLAGS -$O -o build/cert_kaup_$O mbs_kaup_cert.c
+  $CC $FLAGS -$O -o build/cert_branch_$O mbs_branch_cert.c
+done
+
+# 1. Run Kaup turning-point + spectral-isolation certifier (-O0 and -O2)
+./build/cert_kaup_O0 > build/kaup_O0.txt & pk0=$!
+./build/cert_kaup_O2 > build/kaup_O2.txt & pk2=$!
+wait "$pk0"
+wait "$pk2"
+
+cmp build/kaup_O0.txt build/kaup_O2.txt
+tail -n 1 build/kaup_O2.txt | grep -qx 'ALL CHECKS PASSED'
+cp build/kaup_O2.txt ../results/results_cert.txt
+
+# 2. Run continuous global branch certifier across SHARDS deterministic shards (-O2 then -O0)
+for O in O2 O0; do
+  pids=()
+  for ((k=0; k<SHARDS; k++)); do
+    ./build/cert_branch_$O --shard "$k" "$SHARDS" > "build/branch_${O}_s${k}.txt" &
+    pids+=($!)
+  done
+  for p in "${pids[@]}"; do
+    wait "$p"
+  done
+  : > "build/branch_${O}.txt"
+  for ((k=0; k<SHARDS; k++)); do
+    tail -n 1 "build/branch_${O}_s${k}.txt" | grep -qx 'SHARD PASSED'
+    cat "build/branch_${O}_s${k}.txt" >> "build/branch_${O}.txt"
+  done
+done
+
+cmp build/branch_O0.txt build/branch_O2.txt
+cp build/branch_O2.txt ../results/results_branch_cert.txt
+./build/cert_branch_O2 --shard 0 112 > build/branch_s0.txt
+./build/cert_branch_O2 --shard 73 112 > build/branch_s73.txt
+./build/cert_branch_O2 --shard 74 112 > build/branch_s74.txt
+cat build/branch_s0.txt build/branch_s73.txt build/branch_s74.txt > ../results/results_branch_spot.txt
+
+# 3. Disassembly and dynamic-link audit on all 4 binaries
+count() { objdump -d --no-show-raw-insn "$1" | awk -F'\t' 'NF>=2 {print $2}' | grep -cE "$2" || true; }
+{
+  echo "compiler: $($CC --version | head -n 1)"
+  echo "flags: $FLAGS"
+  echo "shards: $SHARDS"
+  echo "-O0 == -O2 (byte-identical SHA-256) on mbs_kaup_cert and mbs_branch_cert"
+  for name in kaup branch; do
+    for O in O0 O2; do
+      b="build/cert_${name}_${O}"
+      f=$(count "$b" '^(vf(n?m)(add|sub))')
+      q=$(count "$b" '^(v?sqrt[sp][sd]|fsqrt)\b')
+      x=$(count "$b" '^(f(ld|st|add|sub|mul|div|ild|ist)[a-z0-9]*|fsin|fcos|fsincos|fptan|fpatan|fyl2x|fyl2xp1|f2xm1)\b')
+      m=$(ldd "$b" | grep -c 'libm\.' || true)
+      echo "${name}_${O}: FMA=$f fma=$f hwsqrt=$q x87=$x libm=$m"
+      [ "$f$q$x$m" = "0000" ]
+    done
+  done
+  (cd .. && sha256sum code/derive_puls_coeffs.py code/mbs_kaup_cert.c code/mbs_branch_cert.c results/results_cert.txt results/results_branch_cert.txt results/results_branch_spot.txt)
+} > ../results/audit_cert.txt
+cp ../results/audit_cert.txt ./c99_audit.log
+
+rm -rf ./build
+echo "=== KAUP CERT ==="
+cat ../results/results_cert.txt
+echo "=== AUDIT ==="
+cat ../results/audit_cert.txt

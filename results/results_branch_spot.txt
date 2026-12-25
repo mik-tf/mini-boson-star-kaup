@@ -1,0 +1,18 @@
+--- SHARD 0 / 112 ---
+  task[000] [0.000000, 0.004000] (sub-Kaup  , modes=0, X*=8.5): PASS | leaves=40 | min eig(R+K)>=0.4625 min eig(Mtail)>=0.00392
+
+[SABOTAGE] RESCALED BRANCH SABOTAGE TESTS (ALL 4 MUST REJECT)
+  Sabotage B1 (claim 1 mode at Newtonian eps in [0, 0.0001]):   REJECTED (OK)
+  Sabotage B2 (claim 1 mode on sub-Kaup [0.2000, 0.2001]):      REJECTED (OK)
+  Sabotage B3 (claim 0 modes on super-Kaup [0.3000, 0.3001]):   REJECTED (OK)
+  Sabotage B4 (drop K1, K2 in rescaled tail at [0, 0.0001]):    REJECTED (OK)
+
+SHARD PASSED
+--- SHARD 73 / 112 ---
+  task[073] [0.271000, 0.271038] (sub-Kaup  , modes=0, X*=10.5): PASS | leaves=4 | min eig(R+K)>=0.0229 min eig(Mtail)>=0.06736
+
+SHARD PASSED
+--- SHARD 74 / 112 ---
+  task[074] [0.271078, 0.271090] (super-Kaup, modes=1, X*=11.5): PASS | leaves=4 | min eig(R+K)>=0.2808 min eig(Mtail)>=0.07229
+
+SHARD PASSED

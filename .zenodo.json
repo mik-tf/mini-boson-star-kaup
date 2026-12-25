@@ -1,0 +1,32 @@
+{
+  "title": "Radial stability of four-dimensional mini-boson stars across the Kaup mass",
+  "version": "1.0",
+  "upload_type": "publication",
+  "publication_type": "preprint",
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/mik-tf/mini-boson-star-kaup",
+      "relation": "isSupplementedBy",
+      "scheme": "url"
+    }
+  ],
+  "description": "<p>A computer-assisted proof that the ground-state family of four-dimensional spherically symmetric Einstein-Klein-Gordon mini-boson stars undergoes a simple radial stability switch at the Kaup mass maximum. Using an explicit invertible Liouville map, conformal symplectic desingularization down to the Newtonian limit, 72 exact symbolic identities, and deterministic zero-libm directed-rounding C99 interval certificates (-O0 and -O2 byte-identical), we prove that the linearized radial operator has Morse index 0 on the entire sub-Kaup branch (0, sigma_c), undergoes a unique simple transverse zero crossing at sigma_c in [0.271038, 0.271078] with M_max in [0.633000848, 0.633000874] and spectral gap (-0.002, +0.002), and has Morse index 1 on (sigma_c, 0.400].</p>",
+  "creators": [
+    {
+      "name": "Perreault, Michaël",
+      "orcid": "0009-0003-0017-7658",
+      "affiliation": "Independent researcher"
+    }
+  ],
+  "license": "cc-by-4.0",
+  "keywords": [
+    "mini-boson stars",
+    "Kaup mass",
+    "Einstein-Klein-Gordon equations",
+    "radial linear stability",
+    "Sturm-Liouville Morse index",
+    "computer-assisted proof",
+    "interval arithmetic"
+  ],
+  "language": "eng"
+}

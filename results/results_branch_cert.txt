@@ -1,0 +1,142 @@
+--- SHARD 0 / 8 ---
+  task[000] [0.000000, 0.004000] (sub-Kaup  , modes=0, X*=8.5): PASS | leaves=40 | min eig(R+K)>=0.4625 min eig(Mtail)>=0.00392
+  task[008] [0.032000, 0.036000] (sub-Kaup  , modes=0, X*=8.5): PASS | leaves=40 | min eig(R+K)>=0.4031 min eig(Mtail)>=0.01391
+  task[016] [0.064000, 0.068000] (sub-Kaup  , modes=0, X*=8.5): PASS | leaves=40 | min eig(R+K)>=0.2892 min eig(Mtail)>=0.02189
+  task[024] [0.096000, 0.100000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.4330 min eig(Mtail)>=0.01435
+  task[032] [0.128000, 0.132000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.3691 min eig(Mtail)>=0.02069
+  task[040] [0.160000, 0.164000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.2214 min eig(Mtail)>=0.02580
+  task[048] [0.192000, 0.196000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.3831 min eig(Mtail)>=0.03018
+  task[056] [0.224000, 0.228000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.2886 min eig(Mtail)>=0.03388
+  task[064] [0.256000, 0.260000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=40 | min eig(R+K)>=0.4108 min eig(Mtail)>=0.04140
+  task[072] [0.270900, 0.271000] (sub-Kaup  , modes=0, X*=10.0): PASS | leaves=10 | min eig(R+K)>=0.3679 min eig(Mtail)>=0.06475
+  task[080] [0.274000, 0.276000] (super-Kaup, modes=1, X*=8.5): PASS | leaves=84 | min eig(R+K)>=0.3689 min eig(Mtail)>=0.05479
+  task[088] [0.304000, 0.308000] (super-Kaup, modes=1, X*=7.5): PASS | leaves=40 | min eig(R+K)>=0.4276 min eig(Mtail)>=0.04560
+  task[096] [0.336000, 0.340000] (super-Kaup, modes=1, X*=7.5): PASS | leaves=40 | min eig(R+K)>=0.4022 min eig(Mtail)>=0.04817
+  task[104] [0.368000, 0.372000] (super-Kaup, modes=1, X*=7.5): PASS | leaves=40 | min eig(R+K)>=0.3697 min eig(Mtail)>=0.05060
+
+[SABOTAGE] RESCALED BRANCH SABOTAGE TESTS (ALL 4 MUST REJECT)
+  Sabotage B1 (claim 1 mode at Newtonian eps in [0, 0.0001]):   REJECTED (OK)
+  Sabotage B2 (claim 1 mode on sub-Kaup [0.2000, 0.2001]):      REJECTED (OK)
+  Sabotage B3 (claim 0 modes on super-Kaup [0.3000, 0.3001]):   REJECTED (OK)
+  Sabotage B4 (drop K1, K2 in rescaled tail at [0, 0.0001]):    REJECTED (OK)
+
+SHARD PASSED
+--- SHARD 1 / 8 ---
+  task[001] [0.004000, 0.008000] (sub-Kaup  , modes=0, X*=8.5): PASS | leaves=40 | min eig(R+K)>=0.4568 min eig(Mtail)>=0.00530
+  task[009] [0.036000, 0.040000] (sub-Kaup  , modes=0, X*=8.5): PASS | leaves=40 | min eig(R+K)>=0.3929 min eig(Mtail)>=0.01501
+  task[017] [0.068000, 0.072000] (sub-Kaup  , modes=0, X*=8.5): PASS | leaves=40 | min eig(R+K)>=0.2677 min eig(Mtail)>=0.02276
+  task[025] [0.100000, 0.104000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.4269 min eig(Mtail)>=0.01521
+  task[033] [0.132000, 0.136000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.3568 min eig(Mtail)>=0.02140
+  task[041] [0.164000, 0.168000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.1907 min eig(Mtail)>=0.02637
+  task[049] [0.196000, 0.200000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.3762 min eig(Mtail)>=0.03068
+  task[057] [0.228000, 0.232000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.2602 min eig(Mtail)>=0.03431
+  task[065] [0.260000, 0.264000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=40 | min eig(R+K)>=0.3869 min eig(Mtail)>=0.04178
+  task[073] [0.271000, 0.271038] (sub-Kaup  , modes=0, X*=10.5): PASS | leaves=4 | min eig(R+K)>=0.0229 min eig(Mtail)>=0.06736
+  task[081] [0.276000, 0.280000] (super-Kaup, modes=1, X*=8.0): PASS | leaves=42 | min eig(R+K)>=0.2705 min eig(Mtail)>=0.04742
+  task[089] [0.308000, 0.312000] (super-Kaup, modes=1, X*=7.5): PASS | leaves=41 | min eig(R+K)>=0.4240 min eig(Mtail)>=0.04593
+  task[097] [0.340000, 0.344000] (super-Kaup, modes=1, X*=7.5): PASS | leaves=40 | min eig(R+K)>=0.3989 min eig(Mtail)>=0.04848
+  task[105] [0.372000, 0.376000] (super-Kaup, modes=1, X*=7.5): PASS | leaves=41 | min eig(R+K)>=0.3657 min eig(Mtail)>=0.05090
+
+SHARD PASSED
+--- SHARD 2 / 8 ---
+  task[002] [0.008000, 0.012000] (sub-Kaup  , modes=0, X*=8.5): PASS | leaves=40 | min eig(R+K)>=0.4507 min eig(Mtail)>=0.00663
+  task[010] [0.040000, 0.044000] (sub-Kaup  , modes=0, X*=8.5): PASS | leaves=40 | min eig(R+K)>=0.3817 min eig(Mtail)>=0.01608
+  task[018] [0.072000, 0.076000] (sub-Kaup  , modes=0, X*=8.5): PASS | leaves=40 | min eig(R+K)>=0.2438 min eig(Mtail)>=0.02361
+  task[026] [0.104000, 0.108000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.4205 min eig(Mtail)>=0.01605
+  task[034] [0.136000, 0.140000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.3434 min eig(Mtail)>=0.02207
+  task[042] [0.168000, 0.172000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.1555 min eig(Mtail)>=0.02693
+  task[050] [0.200000, 0.204000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.3615 min eig(Mtail)>=0.03116
+  task[058] [0.232000, 0.236000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.2428 min eig(Mtail)>=0.03473
+  task[066] [0.264000, 0.268000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=40 | min eig(R+K)>=0.3120 min eig(Mtail)>=0.04214
+  task[074] [0.271078, 0.271090] (super-Kaup, modes=1, X*=11.5): PASS | leaves=4 | min eig(R+K)>=0.2808 min eig(Mtail)>=0.07229
+  task[082] [0.280000, 0.284000] (super-Kaup, modes=1, X*=8.0): PASS | leaves=41 | min eig(R+K)>=0.2874 min eig(Mtail)>=0.04775
+  task[090] [0.312000, 0.316000] (super-Kaup, modes=1, X*=7.5): PASS | leaves=40 | min eig(R+K)>=0.4206 min eig(Mtail)>=0.04626
+  task[098] [0.344000, 0.348000] (super-Kaup, modes=1, X*=7.5): PASS | leaves=41 | min eig(R+K)>=0.3955 min eig(Mtail)>=0.04879
+  task[106] [0.376000, 0.380000] (super-Kaup, modes=1, X*=7.5): PASS | leaves=40 | min eig(R+K)>=0.3604 min eig(Mtail)>=0.05119
+
+SHARD PASSED
+--- SHARD 3 / 8 ---
+  task[003] [0.012000, 0.016000] (sub-Kaup  , modes=0, X*=8.5): PASS | leaves=40 | min eig(R+K)>=0.4442 min eig(Mtail)>=0.00793
+  task[011] [0.044000, 0.048000] (sub-Kaup  , modes=0, X*=8.5): PASS | leaves=40 | min eig(R+K)>=0.3695 min eig(Mtail)>=0.01712
+  task[019] [0.076000, 0.080000] (sub-Kaup  , modes=0, X*=8.5): PASS | leaves=40 | min eig(R+K)>=0.2172 min eig(Mtail)>=0.02444
+  task[027] [0.108000, 0.112000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.4133 min eig(Mtail)>=0.01687
+  task[035] [0.140000, 0.144000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.3284 min eig(Mtail)>=0.02273
+  task[043] [0.172000, 0.176000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.1190 min eig(Mtail)>=0.02748
+  task[051] [0.204000, 0.208000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.3533 min eig(Mtail)>=0.03163
+  task[059] [0.236000, 0.240000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.2605 min eig(Mtail)>=0.03514
+  task[067] [0.268000, 0.269000] (sub-Kaup  , modes=0, X*=8.5): PASS | leaves=20 | min eig(R+K)>=0.1814 min eig(Mtail)>=0.05296
+  task[075] [0.271090, 0.271120] (super-Kaup, modes=1, X*=11.0): PASS | leaves=7 | min eig(R+K)>=0.4009 min eig(Mtail)>=0.07000
+  task[083] [0.284000, 0.288000] (super-Kaup, modes=1, X*=8.0): PASS | leaves=40 | min eig(R+K)>=0.2823 min eig(Mtail)>=0.04808
+  task[091] [0.316000, 0.320000] (super-Kaup, modes=1, X*=7.5): PASS | leaves=41 | min eig(R+K)>=0.4172 min eig(Mtail)>=0.04658
+  task[099] [0.348000, 0.352000] (super-Kaup, modes=1, X*=7.5): PASS | leaves=40 | min eig(R+K)>=0.3902 min eig(Mtail)>=0.04909
+  task[107] [0.380000, 0.384000] (super-Kaup, modes=1, X*=7.5): PASS | leaves=40 | min eig(R+K)>=0.3549 min eig(Mtail)>=0.05149
+
+SHARD PASSED
+--- SHARD 4 / 8 ---
+  task[004] [0.016000, 0.020000] (sub-Kaup  , modes=0, X*=8.5): PASS | leaves=40 | min eig(R+K)>=0.4371 min eig(Mtail)>=0.00920
+  task[012] [0.048000, 0.052000] (sub-Kaup  , modes=0, X*=8.5): PASS | leaves=40 | min eig(R+K)>=0.3562 min eig(Mtail)>=0.01814
+  task[020] [0.080000, 0.084000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.4527 min eig(Mtail)>=0.01066
+  task[028] [0.112000, 0.116000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.4054 min eig(Mtail)>=0.01768
+  task[036] [0.144000, 0.148000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.3117 min eig(Mtail)>=0.02337
+  task[044] [0.176000, 0.180000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.4116 min eig(Mtail)>=0.02812
+  task[052] [0.208000, 0.212000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.3443 min eig(Mtail)>=0.03210
+  task[060] [0.240000, 0.244000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.2433 min eig(Mtail)>=0.03555
+  task[068] [0.269000, 0.270000] (sub-Kaup  , modes=0, X*=8.5): PASS | leaves=20 | min eig(R+K)>=0.0596 min eig(Mtail)>=0.05305
+  task[076] [0.271120, 0.271200] (super-Kaup, modes=1, X*=10.5): PASS | leaves=8 | min eig(R+K)>=0.2860 min eig(Mtail)>=0.06734
+  task[084] [0.288000, 0.292000] (super-Kaup, modes=1, X*=8.0): PASS | leaves=41 | min eig(R+K)>=0.2642 min eig(Mtail)>=0.04841
+  task[092] [0.320000, 0.324000] (super-Kaup, modes=1, X*=7.5): PASS | leaves=40 | min eig(R+K)>=0.4123 min eig(Mtail)>=0.04690
+  task[100] [0.352000, 0.356000] (super-Kaup, modes=1, X*=7.5): PASS | leaves=40 | min eig(R+K)>=0.3867 min eig(Mtail)>=0.04940
+  task[108] [0.384000, 0.388000] (super-Kaup, modes=1, X*=7.5): PASS | leaves=40 | min eig(R+K)>=0.3506 min eig(Mtail)>=0.05178
+
+SHARD PASSED
+--- SHARD 5 / 8 ---
+  task[005] [0.020000, 0.024000] (sub-Kaup  , modes=0, X*=8.5): PASS | leaves=40 | min eig(R+K)>=0.4296 min eig(Mtail)>=0.01043
+  task[013] [0.052000, 0.056000] (sub-Kaup  , modes=0, X*=8.5): PASS | leaves=40 | min eig(R+K)>=0.3417 min eig(Mtail)>=0.01913
+  task[021] [0.084000, 0.088000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.4483 min eig(Mtail)>=0.01162
+  task[029] [0.116000, 0.120000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.3967 min eig(Mtail)>=0.01846
+  task[037] [0.148000, 0.152000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.2931 min eig(Mtail)>=0.02400
+  task[045] [0.180000, 0.184000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.4065 min eig(Mtail)>=0.02865
+  task[053] [0.212000, 0.216000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.3252 min eig(Mtail)>=0.03256
+  task[061] [0.244000, 0.248000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.2034 min eig(Mtail)>=0.03595
+  task[069] [0.270000, 0.270500] (sub-Kaup  , modes=0, X*=8.5): PASS | leaves=17 | min eig(R+K)>=0.0159 min eig(Mtail)>=0.05314
+  task[077] [0.271200, 0.271500] (super-Kaup, modes=1, X*=9.5): PASS | leaves=33 | min eig(R+K)>=0.5584 min eig(Mtail)>=0.06195
+  task[085] [0.292000, 0.296000] (super-Kaup, modes=1, X*=8.0): PASS | leaves=40 | min eig(R+K)>=0.2557 min eig(Mtail)>=0.04874
+  task[093] [0.324000, 0.328000] (super-Kaup, modes=1, X*=7.5): PASS | leaves=41 | min eig(R+K)>=0.4089 min eig(Mtail)>=0.04722
+  task[101] [0.356000, 0.360000] (super-Kaup, modes=1, X*=7.5): PASS | leaves=40 | min eig(R+K)>=0.3830 min eig(Mtail)>=0.04970
+  task[109] [0.388000, 0.392000] (super-Kaup, modes=1, X*=7.5): PASS | leaves=40 | min eig(R+K)>=0.3366 min eig(Mtail)>=0.05207
+
+SHARD PASSED
+--- SHARD 6 / 8 ---
+  task[006] [0.024000, 0.028000] (sub-Kaup  , modes=0, X*=8.5): PASS | leaves=40 | min eig(R+K)>=0.4214 min eig(Mtail)>=0.01162
+  task[014] [0.056000, 0.060000] (sub-Kaup  , modes=0, X*=8.5): PASS | leaves=40 | min eig(R+K)>=0.3258 min eig(Mtail)>=0.02009
+  task[022] [0.088000, 0.092000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.4436 min eig(Mtail)>=0.01256
+  task[030] [0.120000, 0.124000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.3872 min eig(Mtail)>=0.01922
+  task[038] [0.152000, 0.156000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.2721 min eig(Mtail)>=0.02461
+  task[046] [0.184000, 0.188000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.3957 min eig(Mtail)>=0.02917
+  task[054] [0.216000, 0.220000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.3139 min eig(Mtail)>=0.03301
+  task[062] [0.248000, 0.252000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.1766 min eig(Mtail)>=0.03632
+  task[070] [0.270500, 0.270800] (sub-Kaup  , modes=0, X*=9.0): PASS | leaves=12 | min eig(R+K)>=0.2575 min eig(Mtail)>=0.05796
+  task[078] [0.271500, 0.272000] (super-Kaup, modes=1, X*=9.0): PASS | leaves=24 | min eig(R+K)>=0.4439 min eig(Mtail)>=0.05804
+  task[086] [0.296000, 0.300000] (super-Kaup, modes=1, X*=8.0): PASS | leaves=40 | min eig(R+K)>=0.2465 min eig(Mtail)>=0.04906
+  task[094] [0.328000, 0.332000] (super-Kaup, modes=1, X*=7.5): PASS | leaves=40 | min eig(R+K)>=0.4055 min eig(Mtail)>=0.04754
+  task[102] [0.360000, 0.364000] (super-Kaup, modes=1, X*=7.5): PASS | leaves=40 | min eig(R+K)>=0.3783 min eig(Mtail)>=0.05000
+  task[110] [0.392000, 0.396000] (super-Kaup, modes=1, X*=7.5): PASS | leaves=40 | min eig(R+K)>=0.3317 min eig(Mtail)>=0.05235
+
+SHARD PASSED
+--- SHARD 7 / 8 ---
+  task[007] [0.028000, 0.032000] (sub-Kaup  , modes=0, X*=8.5): PASS | leaves=40 | min eig(R+K)>=0.4126 min eig(Mtail)>=0.01278
+  task[015] [0.060000, 0.064000] (sub-Kaup  , modes=0, X*=8.5): PASS | leaves=40 | min eig(R+K)>=0.3082 min eig(Mtail)>=0.02100
+  task[023] [0.092000, 0.096000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.4385 min eig(Mtail)>=0.01346
+  task[031] [0.124000, 0.128000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.3802 min eig(Mtail)>=0.01996
+  task[039] [0.156000, 0.160000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.2483 min eig(Mtail)>=0.02521
+  task[047] [0.188000, 0.192000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.3896 min eig(Mtail)>=0.02968
+  task[055] [0.220000, 0.224000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.3016 min eig(Mtail)>=0.03345
+  task[063] [0.252000, 0.256000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.1428 min eig(Mtail)>=0.03666
+  task[071] [0.270800, 0.270900] (sub-Kaup  , modes=0, X*=9.5): PASS | leaves=10 | min eig(R+K)>=0.4222 min eig(Mtail)>=0.06192
+  task[079] [0.272000, 0.274000] (super-Kaup, modes=1, X*=8.5): PASS | leaves=101 | min eig(R+K)>=0.2397 min eig(Mtail)>=0.05460
+  task[087] [0.300000, 0.304000] (super-Kaup, modes=1, X*=7.5): PASS | leaves=40 | min eig(R+K)>=0.4325 min eig(Mtail)>=0.04527
+  task[095] [0.332000, 0.336000] (super-Kaup, modes=1, X*=7.5): PASS | leaves=41 | min eig(R+K)>=0.4053 min eig(Mtail)>=0.04785
+  task[103] [0.364000, 0.368000] (super-Kaup, modes=1, X*=7.5): PASS | leaves=40 | min eig(R+K)>=0.3746 min eig(Mtail)>=0.05030
+  task[111] [0.396000, 0.400000] (super-Kaup, modes=1, X*=7.5): PASS | leaves=40 | min eig(R+K)>=0.3250 min eig(Mtail)>=0.05264
+
+SHARD PASSED

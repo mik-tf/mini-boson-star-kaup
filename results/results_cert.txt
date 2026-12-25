@@ -1,0 +1,40 @@
+=== MINI-BOSON STAR RADIAL STABILITY ACROSS THE KAUP MASS ===
+Arithmetic: binary64 MXCSR RC=+inf, zero-libm, zero-FMA, zero-hwsqrt, zero-x87
+
+[1] CERTIFIED BACKGROUNDS & EXACT RADIAL MODE COUNTS (7 AMPLITUDES)
+  sigma0=0.200 (R*=22): PASS | modes=0 | M=[0.620882222, 0.620882445] | w0=[0.88420511, 0.88420513] | r_z=none | eig(R+K)>=0.0273 eig(Mtail)>=0.00060
+  sigma0=0.250 (R*=20): PASS | modes=0 | M=[0.632078206, 0.632078360] | w0=[0.86176966, 0.86176968] | r_z=none | eig(R+K)>=0.0418 eig(Mtail)>=0.00438
+  sigma0=0.270 (R*=20): PASS | modes=0 | M=[0.632998583, 0.632998662] | w0=[0.85347657, 0.85347658] | r_z=none | eig(R+K)>=0.0336 eig(Mtail)>=0.00645
+  sigma0=0.271 (R*=20): PASS | modes=0 | M=[0.633000788, 0.633000865] | w0=[0.85307201, 0.85307202] | r_z=none | eig(R+K)>=0.0013 eig(Mtail)>=0.00655
+  sigma0=0.272 (R*=20): PASS | modes=1 | M=[0.632999057, 0.632999132] | w0=[0.85266841, 0.85266842] | r_z=[14.4688, 14.5312] | eig(R+K)>=0.0342 eig(Mtail)>=0.00666
+  sigma0=0.300 (R*=18): PASS | modes=1 | M=[0.631468527, 0.631468713] | w0=[0.84175546, 0.84175548] | r_z=[9.3750, 9.4062] | eig(R+K)>=0.0621 eig(Mtail)>=0.00796
+  sigma0=0.350 (R*=16): PASS | modes=1 | M=[0.622867046, 0.622867411] | w0=[0.82411629, 0.82411633] | r_z=[7.1250, 7.1562] | eig(R+K)>=0.0831 eig(Mtail)>=0.01084
+
+[2] CERTIFIED KAUP TURNING POINT sigma_c (SIMPLE ZERO OF dM/dsigma_0, M'' < 0)
+  sigma_L=0.271038 (R*=22): PASS (>0) | M'=[+3.299172e-05, +1.394003e-04] | M''=[-5.5005, -2.3718] | w0'=[-0.4040, -0.4040]
+  sigma_R=0.271078 (R*=22): PASS (<0) | M'=[-1.240027e-04, -1.844524e-05] | M''=[-5.5020, -2.3679] | w0'=[-0.4040, -0.4040]
+  80-subinterval MVT cover of [0.271038, 0.271078]: PASS
+    Certified M''(sigma) on [0.271038, 0.271078] subset [-7.0180, -0.8114] < 0
+    Certified w0'(sigma) on [0.271038, 0.271078] subset [-0.4045, -0.4036] < 0
+    Certified exterior funnel on [0.271038, 0.271078]: w0 in [0.85303998, 0.85305717] | kappa in [0.52181746, 0.52184556] | k_dec >= 0.517759 | 1.5*k_dec >= 0.776638 > kappa_lo <= 0.521896: PASS
+    Certified phi_w non-decay on all 80 subintervals: PASS (0 in spec(L(sigma)) <=> sigma = sigma_c)
+    => UNIQUE simple zero sigma_c in [0.271038, 0.271078]
+    => Certified Kaup mass M_max = M(sigma_c) in [0.633000848, 0.633000874]
+    => Transverse slope d(Om_0^2)/dsigma(sigma_c) = -M''*w0'/(H_inf*w0*||v0||_W^2) < 0
+
+[2b] CERTIFIED SPECTRAL ISOLATION ON KAUP WINDOW [0.271038, 0.271078]
+  40-subinterval MVT cover of [0.271038, 0.271078] (R*=18): PASS
+    Lambda = -0.002: N_{<-0.002}(sigma) = 0 | min eig(R+K)>=0.0248 min eig(Mtail)>=0.00643
+    Lambda = +0.002: N_{<+0.002}(sigma) = 1 | min eig(R+K)>=0.0022 min eig(Mtail)>=0.00188 | r_z in [9.5625, 9.7188]
+    => UNIQUE simple isolated eigenvalue Om_0^2(sigma) in (-0.002, +0.002), Om_1^2 >= +0.002
+
+[3] SABOTAGE TESTS (ALL MUST REJECT)
+  Sabotage 1a (claim 0 modes at sigma0=0.30):    REJECTED (OK)
+  Sabotage 1b (claim 1 mode  at sigma0=0.25):    REJECTED (OK)
+  Sabotage 2  (drop K1, K2 in Riccati tail):     REJECTED (OK)
+  Sabotage 3  (shift w_tilde by +1e-3):          REJECTED (OK)
+  Sabotage 4  (break self-adjoint V12 by 1.05):  REJECTED (OK)
+  Sabotage 5  (shifted sigma_c, claim M'(0.272)>0): REJECTED (OK)
+  Sabotage 6  (claim N_{<+0.002}=0 on Kaup win): REJECTED (OK)
+
+ALL CHECKS PASSED
