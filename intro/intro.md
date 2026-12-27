@@ -2,7 +2,7 @@
 title: "When does a self-gravitating quantum cloud tip over? An introduction to mini-boson star stability"
 description: "A plain-language companion introduction to Radial stability of four-dimensional mini-boson stars across the Kaup mass."
 author: "Michaël Perreault"
-date: "2026-12-25"
+date: "2026-12-26"
 format: "article"
 mainfont: "Latin Modern Roman"
 mainfontoptions: "SmallCapsFont=Latin Modern Roman Caps"
@@ -27,7 +27,7 @@ Michaël Perreault, ORCID 0009-0003-0017-7658, Independent researcher.
 
 **Keywords.** boson stars; Kaup mass; gravitational stability; Einstein-Klein-Gordon equations; Sturm-Liouville theory; interval arithmetic; computer-assisted proof.
 
-*Version 1.0.1, 2026-12-25. DOI: [10.5281/zenodo.25620866](https://doi.org/10.5281/zenodo.25620866). This text is licensed under CC BY 4.0.*
+*Version 1.1, 2026-12-26. DOI: [10.5281/zenodo.25620866](https://doi.org/10.5281/zenodo.25620866). This text is licensed under CC BY 4.0.*
 
 # Clouds held together by gravity {#sec.clouds}
 
@@ -63,11 +63,11 @@ First, we rewrite the linearized radial oscillation equations, starting from Kai
 
 Second, to reach all the way down to $\sigma_0 \to 0^+$, we rescale the radial coordinate to $x = \sqrt{\sigma_0}\,r$ and apply an exact coordinate and variable transformation that preserves oscillation zero crossings while factoring out every $1/\sigma_0$ singularity identically. A deterministic interval verifier checks 74 sub-Kaup segments (subdivided adaptively into 1,893 smaller interval pieces until each piece passes) from $\sigma_0 = 0$ up to $\sigma_L = 0.271038$ with zero unstable radial modes, and 38 super-Kaup segments (subdivided into 1,511 interval pieces) from $\sigma_R = 0.271078$ up to $0.400$ with one unstable radial mode.
 
-Third, across the narrow window $[\sigma_L, \sigma_R] = [0.271038, 0.271078]$ containing the peak, we verify that the mass curve is strictly concave ($M'' < 0$, pinning $M_{\max} \in [0.633000848, 0.633000874]$), show that changing the trial frequency at fixed central amplitude never produces a decaying exterior tail, prove that the slow $2M'/r$ falloff of the perturbed gravitational metric prevents any star with nonzero mass slope $M' = dM/d\sigma_0$ from having finite total oscillation energy (square-integrable amplitude over all space), and verify on 40 contiguous subintervals that zero eigenvalues lie below $-0.002$ and exactly one lies below $+0.002$. Thus one simple eigenvalue $\Omega_0^2(\sigma_0)$ crosses zero transversely at $\sigma_c$, and the rest of the spectrum lies at or above $+0.002$.
+Third, across the narrow window $[\sigma_L, \sigma_R] = [0.271038, 0.271078]$ containing the peak, we verify that the mass curve is strictly concave ($M'' < 0$, pinning $M_{\max} \in [0.633000847, 0.633000875]$), show that changing the trial frequency at fixed central amplitude never produces a decaying exterior tail, prove that the slow $2M'/r$ falloff of the perturbed gravitational metric prevents any star with nonzero mass slope $M' = dM/d\sigma_0$ from having finite total oscillation energy (square-integrable amplitude over all space), and verify on 40 contiguous subintervals at the exact rational thresholds $\pm 1/500$ that zero eigenvalues lie below $-1/500$ and exactly one lies below $+1/500$ with both endpoints strictly excluded from the spectrum. Thus one simple eigenvalue $\Omega_0^2(\sigma_0)$ crosses zero transversely at $\sigma_c$, and the rest of the spectrum lies strictly above $+1/500$.
 
 # Trusting the verification {#sec.trust}
 
-Every algebraic identity behind the oscillation operator, the pair-determinant evolution equations, the small-amplitude rescaling, and the turning-point slope formula is checked symbolically with exact zero residual across 72 symbolic tests. Both interval verification programs use strict upward rounding in standard double precision with no external math library calls, and built-in negative-control checks confirm that invalid mode counts, corrupted exterior-tail bounds, shifted frequency brackets, and broken symmetry are rejected.
+Every algebraic identity behind the four-dimensional covariant field equations, the oscillation operator, the pair-determinant evolution equations, the small-amplitude rescaling, and the turning-point slope formula is checked symbolically from first principles with exact zero residual across 85 symbolic tests. Both interval verification programs use strict upward rounding in standard double precision with no external math library calls, verified byte-identically at `-O0`, `-O2`, and under UndefinedBehaviorSanitizer, and built-in negative-control checks confirm that invalid mode counts, corrupted exterior-tail bounds, shifted frequency brackets, and broken symmetry are rejected.
 
 # Acknowledgements {#sec.ack .unnumbered}
 

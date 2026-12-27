@@ -1,6 +1,11 @@
 === SYMBOLIC CAS VERIFICATION: 4D MINI-BOSON STAR RADIAL STABILITY ===
 
-[1] Background ODEs and Jacobian (bg_rhs, bg_jacobian, Jw)
+[1] First-Principles 4D EKG Tensors, Background ODEs, and Jacobian
+  PASS [O(eps^0) G^t_t - 8*pi*T^t_t]: residual = 0
+  PASS [O(eps^0) G^r_r - 8*pi*T^r_r]: residual = 0
+  PASS [O(eps^0) G_{tr} - 8*pi*T_{tr}]: residual = 0
+  PASS [O(eps^0) Re(KG)]: residual = 0
+  PASS [O(eps^0) Im(KG)]: residual = 0
   PASS [d(H^2 - A*C)/dr]: residual = 0
   PASS [bg_jacobian[0,0]]: residual = 0
   PASS [bg_jacobian[0,1]]: residual = 0
@@ -33,8 +38,10 @@
   PASS [bg_jacobian[4,4]]: residual = 0
   PASS [bg_Jw[4]]: residual = 0
 
-[2] Linearized 4D EKG -> Kain (2021) (33)-(34) -> puls_coeffs & W = H^2 I_2
-  PASS [Bianchi/Noether Im(KG) identity]: residual = 0
+[2] First-Principles Linearized 4D EKG -> Kain (2021) -> puls_coeffs & W = H^2 I_2
+  PASS [G_{tr}=8*pi*T_{tr} -> dl = 2*r*phi*(psi*dphi1 - phi*zeta)]: residual = 0
+  PASS [W_expr independent of dphi2]: residual = 0
+  PASS [First-principles Bianchi/Noether Im(KG) identity]: residual = 0
   PASS [E1 coeff of v1'' - 1]: residual = 0
   PASS [E1 coeff of v1']: residual = 0
   PASS [E1 coeff of v2' - 2*q]: residual = 0
@@ -47,6 +54,9 @@
   PASS [puls_coeffs V12 - q']: residual = 0
   PASS [puls_coeffs V12 + q']: residual = 0
   PASS [puls_coeffs V22]: residual = 0
+  PASS [Green bracket momentum vs derivative+2u^TQw]: residual = 0
+  PASS [Green identity u^T Lw - (Lu)^T w + d/dr(bracket)]: residual = 0
+  PASS [Asymptotic Om=i*gam dispersion == KG factors]: residual = 0
 
 [3] 5-Component Plucker Compound ODEs and Rho-Funnel Factorization
   PASS [Plucker s_symp' = d(y2 + y5)]: residual = 0
@@ -78,6 +88,9 @@
   PASS [W_expr(static tangent) - (wt*dn - 2*d_wt)*phi]: residual = 0
   PASS [eq1(static tangent) at Om2=0]: residual = 0
   PASS [eq2(static tangent) at Om2=0]: residual = 0
+  PASS [ODE v2'/phi vs formal O(r^2) diff]: residual = 0
+  PASS [ODE v2'/phi vs formal O(r log r) diff]: residual = 0
+  PASS [ODE v2'/phi vs formal O(r) diff]: residual = 0
   PASS [Wronskian bracket O(r^2) cancellation]: residual = 0
   PASS [Wronskian bracket O(r log r) cancellation]: residual = 0
   PASS [Turning-point Wronskian limit = -M''*w0'/(H_inf*w0)]: residual = 0

@@ -3,28 +3,37 @@
 derive_puls_coeffs.py
 
 Deterministic, purely symbolic SymPy verification of every algebraic identity
-used in the 4D mini-boson star radial stability proof:
+used in the 4D mini-boson star radial stability proof, starting directly from
+the 4D spherically symmetric Einstein-Klein-Gordon metric and covariant tensors:
 
-  1. Background Einstein-Klein-Gordon ODEs (bg_rhs), H^2 = A*C invariance,
+  1. First-principles 4D metric g_{mu nu} = diag(-e^nu, e^lam, r^2, r^2 sin^2 th),
+     Christoffel symbols, Ricci tensor, Einstein tensor G_{mu nu}, complex scalar
+     stress-energy tensor T_{mu nu}, and covariant Klein-Gordon equation Box(Phi)-Phi=0.
+     Extracts O(eps^0) background equations (bg_rhs), H^2 = A*C invariance,
      and exact 5x5 Jacobian (bg_jacobian, Jw).
-  2. Verification of the linearized 4D spherical Einstein-Klein-Gordon
-     equations (G^t_t = 8*pi*T^t_t, G^r_r = 8*pi*T^r_r, G_{tr} = 8*pi*T_{tr},
-     Box(Phi) - Phi = 0), Bianchi/Noether conservation check (= 0), reduction
-     to Kain (2021) arXiv:2106.01740 eqs. (33)-(34) in (delta_phi_1, zeta),
-     and Liouville map:
+  2. Extracts O(eps^1) linearized field equations directly from G_{mu nu} = 8*pi*T_{mu nu}
+     and Box(Phi) - Phi = 0 in (delta_phi_1, delta_phi_2, delta_lam, delta_nu),
+     with W = (wt * delta_nu + 2 * Om * delta_phi_2) * phi = wt * delta_nu * phi + 2 * Om * f2
+     (f2 = phi * delta_phi_2), verifies Bianchi/Noether conservation Im(KG) = 0,
+     derives Kain (2021) reduced equations in (delta_phi_1, zeta), applies the
+     explicit Liouville map:
        w_1(r) = r * phi * exp((nu - lam)/4) = r * phi * H^(-1/2),
        v_1 = w_1 * delta_phi_1,   v_2 = -(w_1 / q) * zeta,   q = wt * H,
      proving EXACT 0 symbolic residual with puls_coeffs (V11, V12, V22) in
-     mbs_kaup_cert.c AND deriving the exact Om^2 weight matrix W = H^2 * I_2.
+     mbs_kaup_cert.c, deriving W = H^2 * I_2, verifying the exact Green bracket
+       u^T (L w) - (L u)^T w = -d/dr (u^T p_w - p_u^T w)
+                             = -d/dr (u^T w' - u'^T w + 2 u^T Q w),
+     and verifying the asymptotic Omega = i*gamma dispersion relation.
   3. 5-component Plucker compound ODEs (unrescaled and general rescaled),
      symplectic invariance s_symp' = 0, Plucker quadric invariance I_Plk' = 0,
-     and exact rho-funnel algebraic factorization.
+     and exact rho-funnel algebraic factorization (unrescaled and rescaled).
   4. Exact conformal symplectic small-amplitude desingularization H_hat(x; eps)
      in x = sqrt(eps)*r (eps = sigma_0 >= 0), exact polynomial-in-eps formulas
      (c11, c12, c22) regular down to eps = 0, and exact stabilizing CARE solution
      K_inf at eps = 0.
   5. Exact static-tangent zero-mode identity (L(sigma) v_stat = 0 for all sigma)
-     and exact turning-point Wronskian slope identity:
+     and exact turning-point Wronskian slope identity with explicit +2 u^T Q w
+     coupling and leading-term/remainder structure:
        (d Om_0^2 / d sigma)(sigma_c) * int_0^inf H^2 ||v_0||^2 dr
          = -M''(sigma_c) * omega_0'(sigma_c) / (H_inf * omega_0(sigma_c)).
 
@@ -43,21 +52,165 @@ def assert_zero(name, expr):
     print(f"  PASS [{name}]: residual = 0")
 
 
+def derive_4d_ekg_tensors(r):
+    """Compute exact 4D spherical Einstein tensor, stress-energy tensor, and KG operator
+    directly from the metric g_{mu nu} = diag(-e^nu, e^lam, r^2, r^2 sin^2 th)."""
+    t, th, ph = sp.symbols("t th ph", real=True)
+    coords = [t, r, th, ph]
+    nu = sp.Function("nu")(t, r)
+    lam = sp.Function("lam")(t, r)
+    Pr = sp.Function("Pr")(t, r)  # Re(sqrt(8*pi)*Phi)
+    Pi = sp.Function("Pi")(t, r)  # Im(sqrt(8*pi)*Phi)
+
+    g = sp.diag(-sp.exp(nu), sp.exp(lam), r**2, r**2 * sp.sin(th) ** 2)
+    ginv = sp.diag(-sp.exp(-nu), sp.exp(-lam), 1 / r**2, 1 / (r**2 * sp.sin(th) ** 2))
+
+    # Christoffel symbols Gamma^a_{bc}
+    Gam = [[[sp.Integer(0) for _ in range(4)] for _ in range(4)] for _ in range(4)]
+    for a in range(4):
+        for b in range(4):
+            for c in range(b, 4):
+                s = sp.Integer(0)
+                for d in range(4):
+                    if ginv[a, d] != 0:
+                        term = (
+                            sp.diff(g[d, b], coords[c])
+                            + sp.diff(g[d, c], coords[b])
+                            - sp.diff(g[b, c], coords[d])
+                        )
+                        if term != 0:
+                            s += sp.Rational(1, 2) * ginv[a, d] * term
+                s = sp.simplify(s)
+                Gam[a][b][c] = s
+                Gam[a][c][b] = s
+
+    # Ricci tensor R_{ab}
+    Ric = sp.zeros(4, 4)
+    for a in range(4):
+        for b in range(a, 4):
+            s = sp.Integer(0)
+            for c in range(4):
+                s += sp.diff(Gam[c][a][b], coords[c]) - sp.diff(Gam[c][a][c], coords[b])
+                for d in range(4):
+                    s += Gam[c][c][d] * Gam[d][a][b] - Gam[c][b][d] * Gam[d][a][c]
+            s = sp.simplify(s)
+            Ric[a, b] = s
+            Ric[b, a] = s
+
+    # Ricci scalar R and Einstein tensor G_{ab}
+    R_scal = sp.simplify(sum(ginv[a, a] * Ric[a, a] for a in range(4)))
+    G_dn = sp.zeros(4, 4)
+    for a in range(4):
+        for b in range(4):
+            G_dn[a, b] = sp.simplify(Ric[a, b] - sp.Rational(1, 2) * g[a, b] * R_scal)
+
+    # Stress-energy 8*pi*T_{ab} for rescaled sigma = sqrt(8*pi)*Phi = Pr + i*Pi:
+    # 8*pi*T_{ab} = 2*(d_a Pr d_b Pr + d_a Pi d_b Pi)
+    #               - g_{ab}*(g^{cd}(d_c Pr d_d Pr + d_c Pi d_d Pi) + Pr^2 + Pi^2)
+    grad2 = (
+        ginv[0, 0] * (sp.diff(Pr, t) ** 2 + sp.diff(Pi, t) ** 2)
+        + ginv[1, 1] * (sp.diff(Pr, r) ** 2 + sp.diff(Pi, r) ** 2)
+        + Pr**2
+        + Pi**2
+    )
+    T8_dn = sp.zeros(4, 4)
+    for a in range(2):
+        for b in range(2):
+            T8_dn[a, b] = sp.simplify(
+                2 * (sp.diff(Pr, coords[a]) * sp.diff(Pr, coords[b])
+                     + sp.diff(Pi, coords[a]) * sp.diff(Pi, coords[b]))
+                - g[a, b] * grad2
+            )
+
+    # Mixed field equations E^t_t = G^t_t - 8*pi*T^t_t, E^r_r = G^r_r - 8*pi*T^r_r, E_{tr} = G_{tr} - 8*pi*T_{tr}
+    E_tt_up = sp.simplify(ginv[0, 0] * (G_dn[0, 0] - T8_dn[0, 0]))
+    E_rr_up = sp.simplify(ginv[1, 1] * (G_dn[1, 1] - T8_dn[1, 1]))
+    E_tr_dn = sp.simplify(G_dn[0, 1] - T8_dn[0, 1])
+
+    # Covariant Klein-Gordon: Box(sigma) - sigma = (1/sqrt(-g)) d_a (sqrt(-g) g^{ab} d_b sigma) - sigma
+    sqrt_mg = sp.exp((nu + lam) / 2) * r**2 * sp.sin(th)
+    def box_minus_1(F):
+        res = (
+            sp.diff(sqrt_mg * ginv[0, 0] * sp.diff(F, t), t)
+            + sp.diff(sqrt_mg * ginv[1, 1] * sp.diff(F, r), r)
+        ) / sqrt_mg - F
+        return sp.simplify(res)
+
+    KG_r = box_minus_1(Pr)
+    KG_i = box_minus_1(Pi)
+    return (t, r, nu, lam, Pr, Pi), (E_tt_up, E_rr_up, E_tr_dn, KG_r, KG_i)
+
+
 def main():
     print("=== SYMBOLIC CAS VERIFICATION: 4D MINI-BOSON STAR RADIAL STABILITY ===\n")
 
+    # ------------------------------------------------------------------
+    # [1] First-Principles 4D EKG Tensors -> Background ODEs & Jacobian
+    # ------------------------------------------------------------------
+    print("[1] First-Principles 4D EKG Tensors, Background ODEs, and Jacobian")
     r = sp.Symbol("r", positive=True)
-    wt, Om2 = sp.symbols("wt Om2", real=True)
+    (t, _, nu_f, lam_f, Pr_f, Pi_f), (E_tt_up, E_rr_up, E_tr_dn, KG_r, KG_i) = derive_4d_ekg_tensors(r)
+
+    wt, Om, Om2, eps_p = sp.symbols("wt Om Om2 eps_p", real=True)
     A = sp.Function("A")(r)
     C = sp.Function("C")(r)
     H = sp.Function("H")(r)
     phi = sp.Function("phi")(r)
     psi = sp.Function("psi")(r)
+    lam0 = sp.Function("lam0")(r)
+    nu0 = sp.Function("nu0")(r)
+    dl = sp.Function("dl")(r)
+    dn = sp.Function("dn")(r)
+    dphi1 = sp.Function("dphi1")(r)
+    dphi2 = sp.Function("dphi2")(r)
 
-    # ------------------------------------------------------------------
-    # [1] Background ODEs, H^2 = A*C invariance, and 5x5 Jacobian
-    # ------------------------------------------------------------------
-    print("[1] Background ODEs and Jacobian (bg_rhs, bg_jacobian, Jw)")
+    # Harmonic perturbation ansatz around static equilibrium:
+    #   lam(t,r) = lam0(r) + eps_p * dl(r) * cos(Om*t)
+    #   nu(t,r)  = nu0(r)  + eps_p * dn(r) * cos(Om*t)
+    #   sqrt(8*pi)*Phi(t,r) = exp(-i*wt*t) * phi(r) * (1 + eps_p*(dphi1*cos(Om*t) + i*dphi2*sin(Om*t)))
+    c_wt = sp.cos(wt * t)
+    s_wt = sp.sin(wt * t)
+    c_Om = sp.cos(Om * t)
+    s_Om = sp.sin(Om * t)
+    re_amp = phi * (1 + eps_p * dphi1 * c_Om)
+    im_amp = eps_p * phi * dphi2 * s_Om
+    Pr_ans = re_amp * c_wt + im_amp * s_wt
+    Pi_ans = im_amp * c_wt - re_amp * s_wt
+
+    ans_subs = {
+        nu_f: nu0 + eps_p * dn * c_Om,
+        lam_f: lam0 + eps_p * dl * c_Om,
+        Pr_f: Pr_ans,
+        Pi_f: Pi_ans,
+    }
+
+    def fast_trig(expr):
+        e = sp.expand(expr)
+        e = e.subs(c_wt**2, 1 - s_wt**2)
+        e = sp.expand(e)
+        return e
+
+    def expand_eps(expr):
+        e = expr.subs(ans_subs).doit()
+        e0 = fast_trig(e.subs(eps_p, 0))
+        e1 = fast_trig(sp.diff(e, eps_p).subs(eps_p, 0))
+        return e0, e1
+
+    tt0, tt1 = expand_eps(E_tt_up)
+    rr0, rr1 = expand_eps(E_rr_up)
+    tr0, tr1 = expand_eps(E_tr_dn)
+    kgr0, kgr1 = expand_eps(KG_r)
+    kgi0, kgi1 = expand_eps(KG_i)
+
+    # Rotate KG to the co-rotating frame e^{+i*wt*t}:
+    #   KG_re_rot =  cos(wt*t)*KG_r - sin(wt*t)*KG_i
+    #   KG_im_rot =  sin(wt*t)*KG_r + cos(wt*t)*KG_i
+    kg_re_0 = fast_trig(c_wt * kgr0 - s_wt * kgi0)
+    kg_im_0 = fast_trig(s_wt * kgr0 + c_wt * kgi0)
+    kg_re_1 = fast_trig(c_wt * kgr1 - s_wt * kgi1)
+    kg_im_1 = fast_trig(s_wt * kgr1 + c_wt * kgi1)
+
+    # Background equations in rational variables A = e^lam0, C = e^{-nu0}, phi, psi = phi'
     dA = -A * (A - 1) / r + r * A * (A * (wt**2 * C + 1) * phi**2 + psi**2)
     dC = -C * (A - 1) / r - r * C * (A * (wt**2 * C - 1) * phi**2 + psi**2)
     dH = -((A - 1) / r - r * A * phi**2) * H
@@ -71,6 +224,55 @@ def main():
         sp.diff(phi, r): dphi,
         sp.diff(psi, r): dpsi,
     }
+
+    # Map exp(lam0) -> A, exp(nu0) -> 1/C, lam0' -> dA/A, nu0' -> -dC/C
+    metric_bg_subs = {
+        sp.diff(lam0, r): dA / A,
+        sp.diff(nu0, r): -dC / C,
+        sp.diff(phi, r, 2): dpsi,
+        sp.diff(phi, r): psi,
+        sp.exp(lam0): A,
+        sp.exp(-lam0): 1 / A,
+        sp.exp(nu0): 1 / C,
+        sp.exp(-nu0): C,
+        sp.exp(lam0 - nu0): A * C,
+        sp.exp(-lam0 + nu0): 1 / (A * C),
+        sp.exp(lam0 + nu0): A / C,
+        sp.exp(-lam0 - nu0): C / A,
+    }
+
+    def to_rational_bg(expr):
+        e = sp.expand(expr)
+        # First rewrite exp(a*lam0 + b*nu0) cleanly using explicit substitutions
+        e = e.subs({
+            sp.diff(lam0, r, 2): sp.diff(dA / A, r),
+            sp.diff(nu0, r, 2): sp.diff(-dC / C, r),
+            sp.diff(lam0, r): dA / A,
+            sp.diff(nu0, r): -dC / C,
+            sp.diff(phi, r, 2): dpsi,
+            sp.diff(phi, r): psi,
+        }).doit()
+        for _ in range(5):
+            e = e.subs(bg_subs)
+        e = sp.expand_power_exp(e).subs({
+            sp.exp(lam0): A,
+            sp.exp(-lam0): 1 / A,
+            sp.exp(nu0): 1 / C,
+            sp.exp(-nu0): C,
+        })
+        # Catch any remaining fractional/composite exp(k*lam0 + m*nu0)
+        e = e.replace(
+            lambda x: x.func == sp.exp and (x.args[0].has(lam0) or x.args[0].has(nu0)),
+            lambda x: A ** (sp.expand(x.args[0]).coeff(lam0))
+            * C ** (-sp.expand(x.args[0]).coeff(nu0)),
+        )
+        return sp.simplify(e)
+
+    assert_zero("O(eps^0) G^t_t - 8*pi*T^t_t", to_rational_bg(tt0))
+    assert_zero("O(eps^0) G^r_r - 8*pi*T^r_r", to_rational_bg(rr0))
+    assert_zero("O(eps^0) G_{tr} - 8*pi*T_{tr}", to_rational_bg(tr0))
+    assert_zero("O(eps^0) Re(KG)", to_rational_bg(kg_re_0))
+    assert_zero("O(eps^0) Im(KG)", to_rational_bg(kg_im_0))
 
     def full_bg(expr):
         for _ in range(5):
@@ -135,66 +337,66 @@ def main():
         assert_zero(f"bg_Jw[{i}]", Jw_sym[i] - Jw_code[i])
 
     # ------------------------------------------------------------------
-    # [2] Linearized 4D EKG -> Kain (2021) eqs. (33)-(34) -> puls_coeffs
+    # [2] O(eps^1) Linearized 4D EKG -> Kain (2021) -> puls_coeffs & Green Bracket
     # ------------------------------------------------------------------
-    print("\n[2] Linearized 4D EKG -> Kain (2021) (33)-(34) -> puls_coeffs & W = H^2 I_2")
-    # Perturbations:
-    #   Phi(t, r) = (phi(r) + eps*(f1(r)*cos(Om*t) + i*f2(r)*sin(Om*t))) * exp(-i*wt*t)
-    #   lam(t, r) = lam0(r) + eps*dl(r)*cos(Om*t),  nu(t, r) = nu0(r) + eps*dn(r)*cos(Om*t)
-    # Kain (2021) variables (chi = 0, eta = 0, G = mu = 1, rescaled sigma = sqrt(8*pi)*Phi):
-    #   dphi1 = f1 / phi,   zeta = -(wt / Om) * (f2 / phi)'
-    #   W = wt * dn * phi + 2 * Om * f2
-    dphi1 = sp.Function("dphi1")(r)
+    print("\n[2] First-Principles Linearized 4D EKG -> Kain (2021) -> puls_coeffs & W = H^2 I_2")
+    # Strip cos(Om*t) / sin(Om*t) harmonic factors from O(eps^1) field equations:
+    #   E_tt_1, E_rr_1, KG_re_1 are proportional to cos(Om*t)
+    #   E_tr_1, KG_im_1 are proportional to sin(Om*t)
+    E_tt_1 = to_rational_bg(sp.simplify(tt1 / c_Om))
+    E_rr_1 = to_rational_bg(sp.simplify(rr1 / c_Om))
+    E_tr_1 = to_rational_bg(sp.simplify(tr1 / s_Om))
+    KG_re_1 = to_rational_bg(sp.simplify(kg_re_1 / c_Om))
+    KG_im_1 = to_rational_bg(sp.simplify(kg_im_1 / s_Om))
+
+    # Introduce Kain's reduced variables:
+    #   zeta = -(wt / Om) * dphi2'  (so dphi2' = -(Om / wt) * zeta, z = -zeta/wt = dphi2'/Om)
+    #   W = (wt * dn + 2 * Om * dphi2) * phi = wt * dn * phi + 2 * Om * f2  (f2 = phi * dphi2)
     zeta = sp.Function("zeta")(r)
     W = sp.Function("W")(r)
+    z = -zeta / wt
 
-    f1 = phi * dphi1
-    z = -zeta / wt  # z = (f2 / phi)' / Om
+    # Solve momentum constraint E_tr_1 = 0 directly for dl!
+    dl_from_tr = sp.simplify(sp.solve(E_tr_1.subs(sp.diff(dphi2, r), -(Om / wt) * zeta), dl)[0])
+    dl_expected = 2 * r * phi * (psi * dphi1 - phi * zeta)
+    assert_zero("G_{tr}=8*pi*T_{tr} -> dl = 2*r*phi*(psi*dphi1 - phi*zeta)", dl_from_tr - dl_expected)
 
-    # G_{tr} = 8*pi*T_{tr}: dl = 2*r*psi*f1 + 2*r*wt*phi^2*z = 2*r*phi*(psi*dphi1 - phi*zeta)
-    dl_expr = 2 * r * psi * f1 + 2 * r * wt * phi**2 * z
-    dlp_expr = full_bg(sp.diff(dl_expr, r))
+    # Substitute dl = dl_from_tr and dn = (W/phi - 2*Om*dphi2)/wt into Hamiltonian constraint E_tt_1 = 0
+    # and solve directly for W!
+    dn_from_W = (W / phi - 2 * Om * dphi2) / wt
+    E_tt_sub = full_bg(E_tt_1.subs({dl: dl_from_tr, dn: dn_from_W}).doit())
+    W_expr = sp.simplify(sp.solve(E_tt_sub, W)[0])
+    assert_zero("W_expr independent of dphi2", sp.diff(W_expr, dphi2))
 
-    # G^t_t = 8*pi*T^t_t (eliminates W = wt*dn*phi + 2*Om*f2 algebraically)
-    eq_tt = (
-        r**2 * (dl_expr * psi - 2 * sp.diff(f1, r).subs(bg_subs)) * psi
-        + r**2 * (wt * C * W - 2 * wt**2 * C * f1 - 2 * f1) * A * phi
-        + r * dlp_expr
-        - (r**2 * ((wt**2 * C + 1) * A * phi**2 + psi**2) - A) * dl_expr
+    # Verify Bianchi / Noether conservation directly from first-principles Im(KG) = 0!
+    KG_im_sub = full_bg(
+        KG_im_1.subs({
+            dl: dl_from_tr,
+            dn: dn_from_W.subs(W, W_expr),
+            sp.diff(dphi2, r, 2): sp.diff(-(Om / wt) * zeta, r),
+            sp.diff(dphi2, r): -(Om / wt) * zeta,
+        }).doit()
     )
-    W_expr = sp.simplify(sp.solve(eq_tt, W)[0])
+    assert_zero("First-principles Bianchi/Noether Im(KG) identity", KG_im_sub)
 
-    # Bianchi / Noether conservation check: Im(KG) / (Om * phi) = 0 identically
-    kg_im_red = full_bg(
-        sp.diff(z, r)
-        + (2 * psi / phi + (A + 1) / r - r * A * phi**2) * z
-        + (A * C / (2 * phi)) * W_expr
-        - (wt / 2) * A * C * dl_expr
-        - 2 * wt * A * C * (f1 / phi)
+    # Derive dn' - dl' directly from first-principles (G^r_r + G^t_t) - 8*pi*(T^r_r + T^t_t) = 0!
+    dnp_sym = sp.Symbol("dnp_sym")
+    E_rr_p_tt = full_bg((E_rr_1 + E_tt_1).subs({sp.diff(dn, r): dnp_sym, dl: dl_from_tr}).doit())
+    dnp_expr = sp.simplify(sp.solve(E_rr_p_tt, dnp_sym)[0])
+    dlp_expr = full_bg(sp.diff(dl_from_tr, r))
+
+    # First reduced equation directly from first-principles Re(KG) = 0!
+    KG_re_sub = full_bg(
+        KG_re_1.subs({
+            sp.diff(dn, r): dnp_expr,
+            dl: dl_from_tr,
+            dn: dn_from_W.subs(W, W_expr),
+        }).doit()
     )
-    assert_zero("Bianchi/Noether Im(KG) identity", kg_im_red)
+    eq1_kain = sp.expand(sp.together((A * KG_re_sub).subs(Om**2, Om2)))
 
-    # G^r_r - G^t_t gives dn' - dl' directly
-    dnm_dlp = 2 * (-r**2 * dl_expr * phi**2 - 2 * r**2 * f1 * phi + dl_expr) * A / r
-    dnp_expr = dlp_expr + dnm_dlp
-
-    # Re(KG) = 0 -> Kain eq. (33) for dphi1''
-    eq1_kain = sp.expand(
-        sp.together(
-            full_bg(
-                Om2 * A * C * f1
-                - wt * A * C * W_expr
-                + wt**2 * A * C * dl_expr * phi
-                + wt**2 * A * C * f1
-                - A * dl_expr * phi
-                - A * f1
-                + (psi / 2) * dnm_dlp
-                + sp.diff(f1, r, 2)
-                + ((A + 1) / r - r * A * phi**2) * sp.diff(f1, r)
-            )
-        )
-    )
-    # d/dr(W / phi) - wt*dn' - 2*Om^2*z = 0 -> Kain eq. (34) for zeta''
+    # Second reduced equation directly from d/dr(W/phi) - wt*dn' - 2*Om^2*z = 0
+    # (identity obtained by differentiating W/phi = wt*dn + 2*Om*dphi2 and substituting dphi2' = Om*z)
     eq2_raw = sp.expand(full_bg(sp.diff(W_expr / phi, r)) - wt * dnp_expr - 2 * Om2 * z)
     c_zpp = sp.simplify(eq2_raw.coeff(sp.diff(zeta, r, 2)))
     eq2_kain = sp.expand(eq2_raw / c_zpp)
@@ -263,6 +465,39 @@ def main():
     assert_zero("puls_coeffs V12 + q'", red_H((-E2.coeff(v1).subs(Om2, 0)) - (V12_code + qp)))
     assert_zero("puls_coeffs V22", red_H((-E2.coeff(v2).subs(Om2, 0)) - V22_code))
 
+    # Exact Green bracket identity for L u = -(u' + Q u)' + Q^T (u' + Q u) + (V - Q^T Q) u:
+    #   u^T (L w) - (L u)^T w = -d/dr (u^T p_w - p_u^T w)
+    #                         = -d/dr (u^T w' - u'^T w + 2 u^T Q w)
+    u1_g, u2_g = sp.Function("u1_g")(r), sp.Function("u2_g")(r)
+    w1_g, w2_g = sp.Function("w1_g")(r), sp.Function("w2_g")(r)
+    qg = sp.Function("qg")(r)
+    v11g, v12g, v22g = sp.Function("v11g")(r), sp.Function("v12g")(r), sp.Function("v22g")(r)
+    Q_g = sp.Matrix([[0, qg], [-qg, 0]])
+    V_g = sp.Matrix([[v11g, v12g], [v12g, v22g]])
+    u_g = sp.Matrix([u1_g, u2_g])
+    w_g = sp.Matrix([w1_g, w2_g])
+    pu_g = sp.diff(u_g, r) + Q_g * u_g
+    pw_g = sp.diff(w_g, r) + Q_g * w_g
+    Lu_g = -sp.diff(pu_g, r) + Q_g.T * pu_g + (V_g - Q_g.T * Q_g) * u_g
+    Lw_g = -sp.diff(pw_g, r) + Q_g.T * pw_g + (V_g - Q_g.T * Q_g) * w_g
+    br_mom = (u_g.T * pw_g - pu_g.T * w_g)[0, 0]
+    br_der = (u_g.T * sp.diff(w_g, r) - sp.diff(u_g, r).T * w_g + 2 * u_g.T * Q_g * w_g)[0, 0]
+    assert_zero("Green bracket momentum vs derivative+2u^TQw", br_mom - br_der)
+    assert_zero("Green identity u^T Lw - (Lu)^T w + d/dr(bracket)", (u_g.T * Lw_g - Lu_g.T * w_g)[0, 0] + sp.diff(br_der, r))
+
+    # Asymptotic Omega = i*gamma dispersion relation (confirms Re(mu) > kappa for Om^2 < 0)
+    mu_d, w0_d, gam_d, kap_d = sp.symbols("mu_d w0_d gam_d kap_d", positive=True)
+    # Asymptotic system (r -> inf, H -> H_inf, q -> w0, Om = i*gam_d in physical frequency):
+    #   v'' + 2 Q_0 v' - V_0 v = gam^2 v, where Q_0 = [[0, w0],[-w0, 0]],
+    #   V_0 = [[1 + 3*w0^2, 2*w0*kap], [2*w0*kap, 1 - w0^2]]
+    M_disp = sp.Matrix([
+        [mu_d**2 - (1 + 3 * w0_d**2) - gam_d**2, -2 * w0_d * mu_d - 2 * w0_d * kap_d],
+        [2 * w0_d * mu_d - 2 * w0_d * kap_d, mu_d**2 - (1 - w0_d**2) - gam_d**2],
+    ])
+    disp_det = sp.expand(M_disp.det().subs(kap_d**2, 1 - w0_d**2))
+    disp_kg = sp.expand((mu_d**2 - (1 - (w0_d + sp.I * gam_d) ** 2)) * (mu_d**2 - (1 - (w0_d - sp.I * gam_d) ** 2)))
+    assert_zero("Asymptotic Om=i*gam dispersion == KG factors", disp_det - disp_kg)
+
     # ------------------------------------------------------------------
     # [3] 5-Component Plucker System and Rho-Funnel Factorization
     # ------------------------------------------------------------------
@@ -314,8 +549,6 @@ def main():
     u_s, M_s, w2_s, k_s, c1_s, b_s = sp.symbols("u M w2 k c1 b", real=True)
     A_u = 1 / (1 - 2 * M_s * u_s)
     rho_b = -k_s + c1_s * u_s + b_s * u_s**2
-    # p_u (without r*phi^2 term) = 2*u + (A-1)*u = 2*u + 2*M*A*u^2
-    # q_u = A*(1 - w2*A),  d(rho)/dr = -u^2*(c1 + 2*b*u)
     lhs_direct = -rho_b**2 - (2 * u_s + 2 * M_s * A_u * u_s**2) * rho_b + A_u * (1 - w2_s * A_u) + u_s**2 * (c1_s + 2 * b_s * u_s)
     t0 = (1 - w2_s) - k_s**2
     t1 = 2 * k_s * (c1_s + 1) + 2 * M_s * (1 - 2 * w2_s)
@@ -491,6 +724,9 @@ def main():
                 full_var(eq2_raw.subs({Om2: 0, dphi1: dphi1_s, zeta: zeta_s})))
 
     # Turning-point Wronskian asymptotic limit as R -> inf at sigma_c (M' = 0, M'' = M2, w0' = w1)
+    # Using the exact Green bracket u^T w' - u'^T w + 2 u^T Q w (with u = v_0, w = dot{v}^{stat}),
+    # where the leading terms and ODE-derived derivatives (without differentiating O(.) remainders)
+    # yield O(R^{-1} log R) remainder after multiplying by dot{v}_2 * phi = M2 / (w0 * sqrt(H_inf) * R) * (1 + O(1/R)).
     M_tp, w0_tp, kap_tp, Hinf_tp = sp.symbols("M_tp w0_tp kap_tp Hinf_tp", positive=True)
     M2_tp, w1_tp, L0_tp = sp.symbols("M2_tp w1_tp L0_tp", real=True)
     c1_tp = -1 + M_tp * (2 * w0_tp**2 - 1) / kap_tp
@@ -529,11 +765,22 @@ def main():
         (1 - M_tp / r) * (mdot_over_phi2 / r)
         - (1 - 3 * M_tp / r) * r * rho_r * f_r
     ) / (w0_tp * Hinf_tp ** sp.Rational(1, 2))
-    v2p_over_phi = sp.diff(v2_over_phi, r) + rho_r * v2_over_phi
+    # Compute v2'/phi directly via ODE identities (m1' = mdotp, phi' = rho*phi, rho' = -c1/r^2 + O(r^-3)):
+    mdot_p_lead = sp.expand(mdotp_over_phi2)
+    v2p_from_ode = (
+        (1 - M_tp / r) * (mdot_p_lead / r - (1 / r + rho_r) * mdot_over_phi2 / r)
+        - (1 - 3 * M_tp / r) * (rho_r * f_r + r * (-c1_tp / r**2) * f_r + r * rho_r * (fp_r + rho_r * f_r))
+    ) / (w0_tp * Hinf_tp ** sp.Rational(1, 2))
+    # Verify ODE-derived v2'/phi agrees with formal differentiation through O(r) (remainder O(log r))
+    v2p_formal = sp.diff(v2_over_phi, r) + rho_r * v2_over_phi
+    v2p_diff = sp.expand(v2p_from_ode - v2p_formal)
+    assert_zero("ODE v2'/phi vs formal O(r^2) diff", v2p_diff.subs(sp.log(r), 0).coeff(r, 2).subs(w0_tp**2, 1 - kap_tp**2))
+    assert_zero("ODE v2'/phi vs formal O(r log r) diff", v2p_diff.coeff(sp.log(r)).coeff(r, 1).subs(w0_tp**2, 1 - kap_tp**2))
+    assert_zero("ODE v2'/phi vs formal O(r) diff", v2p_diff.subs(sp.log(r), 0).coeff(r, 1).subs(w0_tp**2, 1 - kap_tp**2))
 
     bracket = sp.expand(
         v2_over_phi * (-1 / r - rho_r)
-        - v2p_over_phi
+        - v2p_from_ode
         + 2 * w0_tp * (1 + 2 * M_tp / r) * v1_over_phi
     )
     b_r2 = bracket.subs(sp.log(r), 0).coeff(r, 2).subs(w0_tp**2, 1 - kap_tp**2)

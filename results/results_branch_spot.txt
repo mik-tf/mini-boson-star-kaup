@@ -1,5 +1,9 @@
 --- SHARD 0 / 112 ---
-  task[000] [0.000000, 0.004000] (sub-Kaup  , modes=0, X*=8.5): PASS | leaves=40 | min eig(R+K)>=0.4625 min eig(Mtail)>=0.00392
+  task[000] [0.000000, 0.004000] (sub-Kaup  , modes=0, X*=8.5): PASS | leaves=40 | min eig(R+K)>=0.4624 min eig(Mtail)>=0.00391 | hex: eig(R+K)>=0x1.d99304469ca79p-2 eig(Mtail)>=0x1.00aa11aa79398p-8
+
+[BRIDGES] KAUP-WINDOW & TABLE-1 RESCALED BRANCH IDENTITY BRIDGES
+  Kaup endpoints (sigma_L=0.271038, sigma_R=0.271078) == rescaled cover: PASS
+  7 Table-1 amplitudes (0.200..0.350) == rescaled cover: PASS
 
 [SABOTAGE] RESCALED BRANCH SABOTAGE TESTS (ALL 4 MUST REJECT)
   Sabotage B1 (claim 1 mode at Newtonian eps in [0, 0.0001]):   REJECTED (OK)
@@ -9,10 +13,10 @@
 
 SHARD PASSED
 --- SHARD 73 / 112 ---
-  task[073] [0.271000, 0.271038] (sub-Kaup  , modes=0, X*=10.5): PASS | leaves=4 | min eig(R+K)>=0.0229 min eig(Mtail)>=0.06736
+  task[073] [0.271000, 0.271038] (sub-Kaup  , modes=0, X*=10.5): PASS | leaves=4 | min eig(R+K)>=0.0228 min eig(Mtail)>=0.06735 | hex: eig(R+K)>=0x1.7663e1b0faee9p-6 eig(Mtail)>=0x1.13e65edeffd4ep-4
 
 SHARD PASSED
 --- SHARD 74 / 112 ---
-  task[074] [0.271078, 0.271090] (super-Kaup, modes=1, X*=11.5): PASS | leaves=4 | min eig(R+K)>=0.2808 min eig(Mtail)>=0.07229
+  task[074] [0.271078, 0.271090] (super-Kaup, modes=1, X*=11.5): PASS | leaves=4 | min eig(R+K)>=0.2807 min eig(Mtail)>=0.07228 | hex: eig(R+K)>=0x1.1f8640225fabbp-2 eig(Mtail)>=0x1.2817c3cb13efdp-4
 
 SHARD PASSED

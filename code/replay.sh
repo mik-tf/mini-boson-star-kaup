@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
-# Fast reproducible verification script (< 4 min) supporting subcommands:
+# Fast reproducible verification script supporting subcommands:
 #   replay.sh kaup [OUT_DIR]        -> -O2 mbs_kaup_cert + FMA=0 audit -> {OUT_DIR}/results_cert.txt
 #   replay.sh branch [OUT_DIR]      -> 8-shard -O2 mbs_branch_cert + FMA=0 audit -> {OUT_DIR}/results_branch_cert.txt
 #   replay.sh branch-spot [OUT_DIR] -> -O0 == -O2 mbs_branch_cert shards 0/73/74 -> {OUT_DIR}/results_branch_spot.txt
-#   replay.sh [all [OUT_DIR]]       -> CAS (72 checks) + -O0/-O2 build/audit + kaup + branch-spot
+#   replay.sh ubsan [OUT_DIR]       -> UBSan (-fsanitize=undefined -fno-sanitize-recover=all) on kaup + branch spot
+#   replay.sh [all [OUT_DIR]]       -> CAS (85 checks) + -O0/-O2/UBSan build/audit + kaup + branch-spot
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PAPER_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 MODE="${1:-all}"
-if [ "$MODE" = "kaup" ] || [ "$MODE" = "branch" ] || [ "$MODE" = "branch-spot" ] || [ "$MODE" = "all" ]; then
+if [ "$MODE" = "kaup" ] || [ "$MODE" = "branch" ] || [ "$MODE" = "branch-spot" ] || [ "$MODE" = "ubsan" ] || [ "$MODE" = "all" ]; then
   OUT_DIR="${2:-$SCRIPT_DIR/build_replay}"
 else
   OUT_DIR="$MODE"
   MODE="all"
 fi
+# Always start from a fresh output directory (never reuse stale certificates)
+rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR"
 CC=${CC:-gcc}
 PYTHON=${PYTHON:-python3}
@@ -55,6 +58,7 @@ if [ "$MODE" = "branch" ]; then
     tail -n 1 "$OUT_DIR/branch_O2_s${k}.txt" | grep -qx 'SHARD PASSED'
     cat "$OUT_DIR/branch_O2_s${k}.txt" >> "$OUT_DIR/results_branch_cert.txt"
   done
+  [ "$(grep -c 'task\[[0-9]\{3\}\].*: PASS' "$OUT_DIR/results_branch_cert.txt")" -eq 112 ]
   exit 0
 fi
 
@@ -74,6 +78,22 @@ if [ "$MODE" = "branch-spot" ]; then
   exit 0
 fi
 
+if [ "$MODE" = "ubsan" ]; then
+  UBFLAGS="$FLAGS -O2 -fsanitize=undefined -fno-sanitize-recover=all"
+  $CC $UBFLAGS -o "$OUT_DIR/cert_kaup_ubsan" "$SCRIPT_DIR/mbs_kaup_cert.c"
+  $CC $UBFLAGS -o "$OUT_DIR/cert_branch_ubsan" "$SCRIPT_DIR/mbs_branch_cert.c"
+  "$OUT_DIR/cert_kaup_ubsan" > "$OUT_DIR/kaup_ubsan.txt"
+  tail -n 1 "$OUT_DIR/kaup_ubsan.txt" | grep -qx 'ALL CHECKS PASSED'
+  "$OUT_DIR/cert_branch_ubsan" --shard 0 112 > "$OUT_DIR/branch_s0_ubsan.txt"
+  "$OUT_DIR/cert_branch_ubsan" --shard 73 112 > "$OUT_DIR/branch_s73_ubsan.txt"
+  "$OUT_DIR/cert_branch_ubsan" --shard 74 112 > "$OUT_DIR/branch_s74_ubsan.txt"
+  grep -qx 'SHARD PASSED' <(tail -n 1 "$OUT_DIR/branch_s0_ubsan.txt")
+  grep -qx 'SHARD PASSED' <(tail -n 1 "$OUT_DIR/branch_s73_ubsan.txt")
+  grep -qx 'SHARD PASSED' <(tail -n 1 "$OUT_DIR/branch_s74_ubsan.txt")
+  echo "UBSAN PASSED: zero undefined behavior on mbs_kaup_cert and mbs_branch_cert"
+  exit 0
+fi
+
 $PYTHON "$SCRIPT_DIR/derive_puls_coeffs.py" > "$OUT_DIR/derive_puls_coeffs.txt"
 tail -n 1 "$OUT_DIR/derive_puls_coeffs.txt" | grep -qx 'ALL SYMBOLIC CAS DERIVATIONS PASSED WITH EXACT ZERO RESIDUAL.'
 cmp "$OUT_DIR/derive_puls_coeffs.txt" "$PAPER_DIR/results/derive_puls_coeffs.txt"
@@ -85,7 +105,9 @@ for O in O0 O2; do
   audit_bin "$OUT_DIR/cert_branch_$O" "branch_$O"
 done
 
+"$OUT_DIR/cert_kaup_O0" > "$OUT_DIR/results_cert_O0.txt"
 "$OUT_DIR/cert_kaup_O2" > "$OUT_DIR/results_cert.txt"
+cmp "$OUT_DIR/results_cert_O0.txt" "$OUT_DIR/results_cert.txt"
 cmp "$OUT_DIR/results_cert.txt" "$PAPER_DIR/results/results_cert.txt"
 
 "$OUT_DIR/cert_branch_O0" --shard 0 112 > "$OUT_DIR/branch_s0_O0.txt"
@@ -96,4 +118,13 @@ cmp "$OUT_DIR/branch_s0_O0.txt" "$OUT_DIR/branch_s0_O2.txt"
 cat "$OUT_DIR/branch_s0_O2.txt" "$OUT_DIR/branch_s73_O2.txt" "$OUT_DIR/branch_s74_O2.txt" > "$OUT_DIR/results_branch_spot.txt"
 cmp "$OUT_DIR/results_branch_spot.txt" "$PAPER_DIR/results/results_branch_spot.txt"
 
-echo "REPLAY PASSED: FMA=0, -O0 == -O2 verified"
+# UBSan verification on both certifiers
+UBFLAGS="$FLAGS -O2 -fsanitize=undefined -fno-sanitize-recover=all"
+$CC $UBFLAGS -o "$OUT_DIR/cert_kaup_ubsan" "$SCRIPT_DIR/mbs_kaup_cert.c"
+$CC $UBFLAGS -o "$OUT_DIR/cert_branch_ubsan" "$SCRIPT_DIR/mbs_branch_cert.c"
+"$OUT_DIR/cert_kaup_ubsan" > "$OUT_DIR/kaup_ubsan.txt"
+cmp "$OUT_DIR/kaup_ubsan.txt" "$OUT_DIR/results_cert.txt"
+"$OUT_DIR/cert_branch_ubsan" --shard 0 112 > "$OUT_DIR/branch_s0_ubsan.txt"
+cmp "$OUT_DIR/branch_s0_ubsan.txt" "$OUT_DIR/branch_s0_O2.txt"
+
+echo "REPLAY PASSED: FMA=0, UBSan=0, -O0 == -O2 verified"

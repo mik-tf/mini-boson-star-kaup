@@ -39,19 +39,14 @@ static void set_mxcsr(unsigned int m) {
 
 static __attribute__((noinline)) void set_round_up(void) {
     unsigned int m = get_mxcsr();
-    m = (m & ~0x6000u) | 0x4000u; /* +inf */
-    set_mxcsr(m);
-}
-
-static __attribute__((noinline)) void set_round_down(void) {
-    unsigned int m = get_mxcsr();
-    m = (m & ~0x6000u) | 0x2000u; /* -inf */
+    /* Clear RC (bits 13-14), FTZ (bit 15, 0x8000), DAZ (bit 6, 0x0040); set RC = +inf */
+    m = (m & ~0xE040u) | 0x4000u;
     set_mxcsr(m);
 }
 
 static __attribute__((noinline)) void set_round_near(void) {
     unsigned int m = get_mxcsr();
-    m = (m & ~0x6000u); /* nearest-even */
+    m = (m & ~0xE040u); /* nearest-even, FTZ=0, DAZ=0 */
     set_mxcsr(m);
 }
 
@@ -185,6 +180,124 @@ static I isqrt(I a) {
     }
     r.n = -y;
     return r;
+}
+
+/* ==================== Exact Zero-libm Directed Decimal Formatter ==================== */
+#define BLIMBS 72
+typedef struct { uint32_t d[BLIMBS]; } BigU;
+
+static void bu_zero(BigU *b) { int i; for (i = 0; i < BLIMBS; i++) b->d[i] = 0; }
+static int bu_is_zero(const BigU *b) {
+    int i; for (i = 0; i < BLIMBS; i++) if (b->d[i]) return 0;
+    return 1;
+}
+static void bu_set_u64(BigU *b, uint64_t v) {
+    bu_zero(b);
+    b->d[0] = (uint32_t)(v & 0xFFFFFFFFu);
+    b->d[1] = (uint32_t)(v >> 32);
+}
+static void bu_add_u32(BigU *b, uint32_t v) {
+    uint64_t c = v;
+    int i;
+    for (i = 0; i < BLIMBS && c; i++) {
+        uint64_t s = (uint64_t)b->d[i] + c;
+        b->d[i] = (uint32_t)(s & 0xFFFFFFFFu);
+        c = s >> 32;
+    }
+}
+static void bu_mul_u32(BigU *b, uint32_t m) {
+    uint64_t c = 0;
+    int i;
+    for (i = 0; i < BLIMBS; i++) {
+        uint64_t p = (uint64_t)b->d[i] * (uint64_t)m + c;
+        b->d[i] = (uint32_t)(p & 0xFFFFFFFFu);
+        c = p >> 32;
+    }
+}
+static uint32_t bu_div_u32(BigU *b, uint32_t d) {
+    uint64_t rem = 0;
+    int i;
+    for (i = BLIMBS - 1; i >= 0; i--) {
+        uint64_t cur = (rem << 32) | (uint64_t)b->d[i];
+        b->d[i] = (uint32_t)(cur / (uint64_t)d);
+        rem = cur % (uint64_t)d;
+    }
+    return (uint32_t)rem;
+}
+static void bu_shl(BigU *b, int bits) {
+    int w = bits / 32, r = bits % 32, i;
+    if (bits <= 0) return;
+    if (w >= BLIMBS) { bu_zero(b); return; }
+    if (w > 0) {
+        for (i = BLIMBS - 1; i >= w; i--) b->d[i] = b->d[i - w];
+        for (i = w - 1; i >= 0; i--) b->d[i] = 0;
+    }
+    if (r > 0) {
+        uint32_t carry = 0;
+        for (i = 0; i < BLIMBS; i++) {
+            uint32_t nv = (b->d[i] << r) | carry;
+            carry = b->d[i] >> (32 - r);
+            b->d[i] = nv;
+        }
+    }
+}
+static int bu_shr(BigU *b, int bits) {
+    int w = bits / 32, r = bits % 32, i, lost = 0;
+    if (bits <= 0) return 0;
+    if (w >= BLIMBS) {
+        lost = !bu_is_zero(b);
+        bu_zero(b);
+        return lost;
+    }
+    for (i = 0; i < w; i++) if (b->d[i]) lost = 1;
+    if (r > 0 && (b->d[w] & ((1u << r) - 1u))) lost = 1;
+    if (w > 0) {
+        for (i = 0; i < BLIMBS - w; i++) b->d[i] = b->d[i + w];
+        for (i = BLIMBS - w; i < BLIMBS; i++) b->d[i] = 0;
+    }
+    if (r > 0) {
+        uint32_t carry = 0;
+        for (i = BLIMBS - 1; i >= 0; i--) {
+            uint32_t nv = (b->d[i] >> r) | carry;
+            carry = b->d[i] << (32 - r);
+            b->d[i] = nv;
+        }
+    }
+    return lost;
+}
+
+static __attribute__((noinline)) void print_dec_dir(double x, int prec, int round_up) {
+    uint64_t u = 0, mant, M;
+    int neg, ebits, e, mag_up, k, lost = 0, all_zero = 1, i, nd = 0;
+    char digs[256];
+    BigU B;
+    memcpy(&u, &x, sizeof(u));
+    neg = (int)(u >> 63);
+    ebits = (int)((u >> 52) & 0x7FFu);
+    mant = u & ((1ULL << 52) - 1ULL);
+    if (ebits == 0x7FF) { printf("NAN"); return; }
+    if (ebits == 0 && mant == 0) {
+        putchar('0');
+        if (prec > 0) { putchar('.'); for (k = 0; k < prec; k++) putchar('0'); }
+        return;
+    }
+    if (ebits > 0) { M = (1ULL << 52) | mant; e = ebits - 1023 - 52; }
+    else { M = mant; e = -1022 - 52; }
+    mag_up = neg ? !round_up : round_up;
+    bu_set_u64(&B, M);
+    for (k = 0; k < prec; k++) bu_mul_u32(&B, 10u);
+    if (e >= 0) bu_shl(&B, e);
+    else lost = bu_shr(&B, -e);
+    if (mag_up && lost) bu_add_u32(&B, 1u);
+    while (!bu_is_zero(&B) || nd < prec + 1)
+        digs[nd++] = (char)('0' + bu_div_u32(&B, 10u));
+    for (i = 0; i < nd; i++) if (digs[i] != '0') all_zero = 0;
+    if (neg && !all_zero) putchar('-');
+    for (i = nd - 1; i >= prec; i--) putchar(digs[i]);
+    if (prec > 0) {
+        putchar('.');
+        for (i = prec - 1; i >= 0; i--) putchar(digs[i]);
+    }
 }
 
 static __attribute__((noinline)) double to_dyadic24(double x) {
@@ -1075,6 +1188,7 @@ static int certify_rbg_origin(I x0, I eps, I gam, RbgOrigin *out, I y_end[NRBG])
             ok = ok && isubset(ta_n.c[k], ta.c[k]) && isubset(tc_n.c[k], tc.c[k]) &&
                        isubset(tf_n.c[k], tf.c[k]) && isubset(tg_n.c[k], tg.c[k]);
         if (ok) {
+            if (!ipos(tm_eval(tf_n, iiv(0.0, ihi(s0))))) return 0;
             out->ta = ta_n; out->tc = tc_n; out->tf = tf_n; out->tg = tg_n;
             y_end[0] = imul(s0, tm_eval(ta_n, s0));
             y_end[1] = imul(s0, tm_eval(tc_n, s0));
@@ -1271,6 +1385,7 @@ static int certify_j1_rbg_origin(I x0, J1 epsJ, J1 gamJ, J1 y_end[4], RbgOriginD
             ok = ok && j1_isubset(ta_n.c[k], ta.c[k]) && j1_isubset(tc_n.c[k], tc.c[k]) &&
                        j1_isubset(tf_n.c[k], tf.c[k]) && j1_isubset(tg_n.c[k], tg.c[k]);
         if (ok) {
+            if (!ipos(j1tm_eval(tf_n, iiv(0.0, ihi(s0))).v)) return 0;
             y_end[0] = j1scale(j1tm_eval(ta_n, s0), s0);
             y_end[1] = j1scale(j1tm_eval(tc_n, s0), s0);
             y_end[2] = j1tm_eval(tf_n, s0);
@@ -2954,24 +3069,34 @@ static int certify_rescaled_riccati_tail(const RTailCert *tc, const double K0[3]
                                          const double K1[3], const double K2[3],
                                          double *min_eig_out) {
     int nsub = 256, j;
-    double umax = 1.0 / tc->X_star;
+    double u_grid[257];
     double min_eig = 1e100;
     double f_max = tc->f_max, kdec = tc->kdec, X_star = tc->X_star;
     I eps = tc->eps_iv, eps2 = isq(eps), eps3 = imul(eps2, eps), one = ipt(1.0);
     I f_box = iiv(0.0, f_max), f2_box = isq(f_box);
-    if (!(kdec * X_star > 1.0)) return 0;
-    I xf_box   = iiv(0.0, X_star * f_max);
-    I x2f2_box = iiv(0.0, X_star * X_star * f_max * f_max);
-    I x2f4_box = iiv(0.0, X_star * X_star * f_max * f_max * f_max * f_max);
+    I dtil_den;
+    if (!(ilo(imul(ipt(kdec), ipt(X_star))) > 1.0)) return 0;
+    I xf_box   = iiv(0.0, ihi(imul(ipt(X_star), ipt(f_max))));
+    I x2f2_box = isq(xf_box);
+    I x2f4_box = imul(x2f2_box, f2_box);
     I w02 = isub(one, imul(eps, isq(tc->kap_hat)));
-    I dtil_hi = idiv(ipt(tc->dhat_tail), isub(one, imul(eps, ipt(tc->dhat_tail))));
+    dtil_den = isub(one, imul(eps, ipt(tc->dhat_tail)));
+    if (!ipos(dtil_den)) return 0;
+    I dtil_hi = idiv(ipt(tc->dhat_tail), dtil_den);
     I dtil = iiv(0.0, ihi(dtil_hi));
     /* w_eff = (1 - w0^2 * exp(eps*dhat)) / eps = kap_hat^2 - dtil + eps*kap_hat^2*dtil */
     I w_eff = iadd(isub(isq(tc->kap_hat), dtil), imul(eps, imul(isq(tc->kap_hat), dtil)));
     I exp_ed = iadd(one, imul(eps, dtil));
 
+    u_grid[0] = 0.0;
+    for (j = 1; j < nsub; j++) {
+        u_grid[j] = ilo(idiv(ipt((double)j), imul(ipt((double)nsub), ipt(X_star))));
+        if (u_grid[j] < u_grid[j - 1]) u_grid[j] = u_grid[j - 1];
+    }
+    u_grid[nsub] = ihi(iinv(ipt(X_star)));
+
     for (j = 0; j < nsub; j++) {
-        I uI = iiv(umax * j / nsub, umax * (j + 1) / nsub);
+        I uI = iiv(u_grid[j], u_grid[j + 1]);
         I u2 = isq(uI), u3 = imul(u2, uI);
         I Ainv = isub(one, imul(iscale(imul(eps, tc->M_hat), 2.0), uI));
         if (!ipos(Ainv)) return 0;
@@ -3086,6 +3211,383 @@ static __attribute__((noinline)) void eval_gam_witness(double em, double *g0, do
     *g2 = to_dyadic24(d2);
 }
 
+/* ==================== Rescaled Funnel Barriers, Tight Rho Step, & Non-Decay ==================== */
+
+static void eval_rfunnel_barriers(double klo_f, double khi_f, double c1_f,
+                                  double b_lo_f, double b_hi_f, I x_iv,
+                                  I *rlo_out, I *rhi_out) {
+    I u_iv = iinv(x_iv);
+    I u2_iv = isq(u_iv);
+    I lin = imul(ipt(c1_f), u_iv);
+    *rlo_out = iadd(ipt(-klo_f), iadd(lin, imul(ipt(b_lo_f), u2_iv)));
+    *rhi_out = iadd(ipt(-khi_f), iadd(lin, imul(ipt(b_hi_f), u2_iv)));
+}
+
+/* Tight MVT/FTC enclosure of rescaled rho(x) = g(x)/f(x) on [x_cur, x_cur + h] using exact
+ * rescaled Riccati ODE rho' = -rho^2 - p_x*rho - A*w2 (eliminates exp(-k*h) wrapping!). */
+static I enclose_rrho_step(I x_cur_I, double h, I eps_iv, I gam_iv, I rho_cur,
+                           I a_b, I c_b, I f_b, I g_b) {
+    I tI = iiv(0.0, h);
+    I xI = iadd(x_cur_I, tI);
+    I invx = iinv(xI), one = ipt(1.0);
+    I A_b = iadd(one, imul(eps_iv, a_b));
+    I w2_b = isub(isub(gam_iv, c_b), imul(eps_iv, imul(gam_iv, c_b)));
+    I p_b = iadd(iscale(invx, 2.0), imul(eps_iv, isub(imul(a_b, invx), imul(xI, imul(A_b, isq(f_b))))));
+    I q_b = ineg(imul(A_b, w2_b));
+    I rho_st = idiv(g_b, f_b);
+    int it;
+    for (it = 0; it < 2; it++) {
+        I drho = iadd(isub(ineg(isq(rho_st)), imul(p_b, rho_st)), q_b);
+        I cand = iadd(rho_cur, imul(tI, drho));
+        double lo = dmax(ilo(rho_st), ilo(cand));
+        double hi = dmin(ihi(rho_st), ihi(cand));
+        if (lo <= hi) rho_st = iiv(lo, hi);
+        else rho_st = cand;
+    }
+    return rho_st;
+}
+
+/* Verify that target_F's rescaled exterior funnel boundaries are strict egress on [0, 1/X_check]
+ * for ANY trajectory satisfying source_tail's exterior bounds, and -kap_hat(source) in (-klo, -khi). */
+static int verify_rfunnel_egress_with_tail(const RTailCert *target_F, const RTailCert *source_tail,
+                                           double X_check) {
+    int nu_sub = 32, j;
+    double u_grid[33];
+    I one = ipt(1.0);
+    I eps_iv = source_tail->eps_iv;
+    I dtil_den, dtil_hi, dtil, w_eff, eps2, Mh2, xf2_box;
+    if (!(ilo(source_tail->kap_hat) > target_F->khi_f && ihi(source_tail->kap_hat) < target_F->klo_f)) return 0;
+    if (!(X_check >= source_tail->X_star)) return 0;
+    dtil_den = isub(one, imul(eps_iv, ipt(source_tail->dhat_tail)));
+    if (!ipos(dtil_den)) return 0;
+    dtil_hi = idiv(ipt(source_tail->dhat_tail), dtil_den);
+    dtil = iiv(0.0, ihi(dtil_hi));
+    w_eff = iadd(isub(isq(source_tail->kap_hat), dtil), imul(eps_iv, imul(isq(source_tail->kap_hat), dtil)));
+    eps2 = isq(eps_iv);
+    Mh2 = isq(source_tail->M_hat);
+    xf2_box = iiv(0.0, ihi(imul(ipt(source_tail->X_star), isq(ipt(source_tail->f_max)))));
+
+    u_grid[0] = 0.0;
+    for (j = 1; j < nu_sub; j++) {
+        u_grid[j] = ilo(idiv(ipt((double)j), imul(ipt((double)nu_sub), ipt(X_check))));
+        if (u_grid[j] < u_grid[j - 1]) u_grid[j] = u_grid[j - 1];
+    }
+    u_grid[nu_sub] = ihi(iinv(ipt(X_check)));
+
+    for (j = 0; j < nu_sub; j++) {
+        I uI = iiv(u_grid[j], u_grid[j + 1]);
+        I u2 = isq(uI);
+        I Ainv = isub(one, imul(iscale(imul(eps_iv, source_tail->M_hat), 2.0), uI));
+        I A_u, A2_u;
+        int bar;
+        if (!ipos(Ainv)) return 0;
+        A_u = iinv(Ainv); A2_u = isq(A_u);
+        for (bar = 0; bar < 2; bar++) {
+            I kI = ipt(bar == 0 ? target_F->khi_f : target_F->klo_f);
+            I bI = ipt(bar == 0 ? target_F->b_hi_f : target_F->b_lo_f);
+            I c1I = ipt(target_F->c1_f);
+            I rho_b = iadd(ineg(kI), iadd(imul(c1I, uI), imul(bI, u2)));
+            I t0 = isub(w_eff, isq(kI));
+            I t1 = iadd(imul(iscale(kI, 2.0), iadd(c1I, one)),
+                        imul(iscale(source_tail->M_hat, 2.0), isub(iscale(imul(eps_iv, w_eff), 2.0), one)));
+            I t2 = isub(isub(imul(iscale(kI, 2.0), bI), c1I), isq(c1I));
+            t2 = iadd(t2, imul(iscale(imul(eps_iv, source_tail->M_hat), 2.0), imul(kI, A_u)));
+            t2 = isub(t2, iscale(imul(eps_iv, Mh2), 8.0));
+            t2 = iadd(t2, imul(iscale(imul(eps2, Mh2), 4.0),
+                               imul(A2_u, imul(isub(ipt(3.0), iscale(imul(eps_iv, imul(source_tail->M_hat, uI)), 4.0)),
+                                               isub(w_eff, iscale(imul(source_tail->M_hat, uI), 2.0))))));
+            t2 = isub(t2, imul(uI, iscale(iadd(imul(c1I, bI), imul(eps_iv, imul(source_tail->M_hat, imul(c1I, A_u)))), 2.0)));
+            t2 = isub(t2, imul(u2, iadd(isq(bI), imul(iscale(imul(eps_iv, source_tail->M_hat), 2.0), imul(bI, A_u)))));
+            I lhs = iadd(t0, iadd(imul(uI, t1),
+                                  iadd(imul(u2, t2), imul(eps_iv, imul(xf2_box, imul(A_u, rho_b))))));
+            if (bar == 0 && !ipos(lhs)) return 0;
+            if (bar == 1 && !ineg_s(lhs)) return 0;
+        }
+    }
+    return !g_bad;
+}
+
+/* Certified rescaled non-decay of f_gamma = df/dgamma at fixed eps (works uniformly down to eps = 0!):
+ * Proves -f_gamma(x) >= -f_gamma(X*) > 0 for ALL x >= X* and ALL (eps, gamma) in the leaf,
+ * guaranteeing strict UNIQUENESS of gamma_*(eps) inside the certified shooting bracket! */
+static int certify_rescaled_nondecay(const RTailCert *tc, I gam_iv,
+                                     const I yv_X[4], const I vg_X[4]) {
+    I one = ipt(1.0);
+    I eps = tc->eps_iv;
+    I X_I = ipt(tc->X_star), X2_I = isq(X_I), uX_I = iinv(X_I), uX2_I = isq(uX_I);
+    I kdec_I = ipt(tc->kdec);
+    I a_X = yv_X[0], c_X = yv_X[1];
+    I A_X = iadd(one, imul(eps, a_X)), C_X = isub(one, imul(eps, c_X));
+    I a_g = vg_X[0], c_g = vg_X[1], f_g = vg_X[2], g_g = vg_X[3];
+    I A_den, A_max_I, dtil_den, dtil, w_eff, q_min_I, w2_max_I;
+    I f_max_I, f2_max_I, rho_max_I, g_max_I, g2_max_I, C_max_I, wt2_max_I, w2C_hi_I;
+    I m_g, z_g, XR, k2_I, k2_2, k2_3, k1_2, k1_3, I2_2k, I1_2k, I2_k, I1_k;
+    I c_ag, c_cg, eps1_I, c0_I, eps2_I, eps3_I;
+
+    if (!ineg_s(f_g) || !ineg_s(g_g)) return 0;
+    if (!(ilo(imul(kdec_I, X_I)) > 2.0)) return 0;
+    if (!ipos(A_X) || !ipos(C_X)) return 0;
+
+    A_den = isub(one, idiv(iscale(imul(eps, tc->M_hat), 2.0), X_I));
+    dtil_den = isub(one, imul(eps, ipt(tc->dhat_tail)));
+    if (!ipos(A_den) || !ipos(dtil_den)) return 0;
+    A_max_I = ipt(ihi(iinv(A_den)));
+    dtil = iiv(0.0, ihi(idiv(ipt(tc->dhat_tail), dtil_den)));
+    w_eff = iadd(isub(isq(tc->kap_hat), dtil), imul(eps, imul(isq(tc->kap_hat), dtil)));
+    /* Exact lower bound on q_x = -A*w2 = A^2*(w_eff - 2*m_hat/x) >= w_eff_lo - 2*M_hat_hi/X* */
+    q_min_I = isub(w_eff, idiv(iscale(tc->M_hat, 2.0), X_I));
+    if (!ipos(q_min_I)) return 0;
+    w2_max_I = ipt(ihi(iadd(imul(w_eff, A_max_I), idiv(iscale(tc->M_hat, 2.0), X_I))));
+
+    f_max_I = ipt(tc->f_max);
+    f2_max_I = isq(f_max_I);
+    rho_max_I = ipt(ihi(iadd(ipt(tc->klo_f),
+                             iadd(imul(ipt(dabs(tc->c1_f)), uX_I),
+                                  imul(ipt(dmax(dabs(tc->b_lo_f), dabs(tc->b_hi_f))), uX2_I)))));
+    g_max_I = ipt(ihi(imul(rho_max_I, f_max_I)));
+    g2_max_I = isq(g_max_I);
+    C_max_I = ipt(ihi(C_X));
+    wt2_max_I = ipt(ihi(iadd(one, imul(eps, gam_iv))));
+    w2C_hi_I = ipt(ihi(imul(wt2_max_I, C_max_I)));
+
+    m_g = idiv(imul(X_I, a_g), iscale(isq(A_X), 2.0));
+    z_g = iadd(idiv(a_g, A_X), idiv(c_g, C_X));
+    XR = iadd(ipt(imag(m_g)), ipt(imag(z_g)));
+
+    k2_I = iscale(kdec_I, 2.0); k2_2 = isq(k2_I); k2_3 = imul(k2_2, k2_I);
+    k1_2 = isq(kdec_I); k1_3 = imul(k1_2, kdec_I);
+    I2_2k = iadd(idiv(X2_I, k2_I), iadd(idiv(iscale(X_I, 2.0), k2_2), idiv(ipt(2.0), k2_3)));
+    I1_2k = iadd(idiv(X_I, k2_I), iinv(k2_2));
+    I2_k  = iadd(idiv(X2_I, kdec_I), iadd(idiv(iscale(X_I, 2.0), k1_2), idiv(ipt(2.0), k1_3)));
+    I1_k  = iadd(idiv(X_I, kdec_I), iinv(k1_2));
+
+    c_ag = idiv(iscale(isq(A_max_I), 2.0), X_I);
+    c_cg = iadd(one, idiv(iscale(A_max_I, 2.0), X_I));
+
+    eps1_I = iadd(imul(iadd(iscale(imul(eps, imul(wt2_max_I, imul(c_cg, f2_max_I))), 0.5),
+                            imul(isq(eps), idiv(g2_max_I, X_I))), I2_2k),
+                  imul(iscale(imul(eps, imul(iadd(imul(c_ag, w2C_hi_I),
+                                                  imul(A_max_I, imul(wt2_max_I, c_cg))), f2_max_I)), 2.0), I1_2k));
+    c0_I = iadd(imul(iscale(imul(eps, imul(C_max_I, f2_max_I)), 0.5), I2_2k),
+                imul(iscale(imul(eps, imul(A_max_I, imul(C_max_I, f2_max_I))), 2.0), I1_2k));
+    eps2_I = iadd(imul(imul(iadd(w2C_hi_I, one), f_max_I), I2_k),
+                  imul(iscale(imul(A_max_I, imul(w2C_hi_I, f_max_I)), 4.0), I1_k));
+    eps3_I = imul(imul(eps, iadd(X2_I, iscale(X_I, 4.0))), g_max_I);
+
+    if (!(ihi(eps1_I) < 0.5)) return 0;
+    {
+        I gron_I = iinv(isub(one, ipt(ihi(eps1_I))));
+        I X0 = imul(gron_I, iadd(XR, c0_I));
+        I X1 = imul(gron_I, iadd(eps2_I, eps3_I));
+        I ag0 = imul(c_ag, X0), ag1 = imul(c_ag, X1);
+        I cg0 = imul(c_cg, X0), cg1 = imul(c_cg, X1);
+        I pg0 = imul(eps, iadd(idiv(ag0, X_I), imul(eps, imul(X_I, imul(ag0, f2_max_I)))));
+        I pg1 = imul(eps, iadd(iadd(idiv(ag1, X_I), imul(eps, imul(X_I, imul(ag1, f2_max_I)))),
+                               iscale(imul(X_I, imul(A_max_I, f_max_I)), 2.0)));
+        I qg0 = iadd(imul(eps, imul(ag0, w2_max_I)),
+                     imul(A_max_I, iadd(C_max_I, imul(wt2_max_I, cg0))));
+        I qg1 = iadd(imul(eps, imul(ag1, w2_max_I)),
+                     imul(A_max_I, imul(wt2_max_I, cg1)));
+        I eta0_I = iadd(imul(pg0, g_max_I), imul(qg0, f_max_I));
+        I eta1_I = iadd(imul(pg1, g_max_I), imul(qg1, f_max_I));
+        I q_m_e1 = isub(q_min_I, ipt(ihi(eta1_I)));
+        if (ipos(q_m_e1) && ihi(idiv(ipt(ihi(eta0_I)), q_m_e1)) < ilo(ineg(f_g))) {
+            return !g_bad;
+        }
+    }
+    return 0;
+}
+
+typedef struct {
+    double em, g0, g1, dg_rad;
+    RTailCert tc;
+} LeafEnd;
+
+/* Certify point rescaled background + FIRST-EXIT shooting on [g_lo, g_hi] at eps_pt and X_star! */
+static int certify_rbg_point_shoot(I eps_pt, double g_lo, double g_hi, double X_star,
+                                   RTailCert *tc_out) {
+    double x_start = 0.03125, x_cur;
+    I x0 = ipt(x_start), g_iv = iiv(g_lo, g_hi), one = ipt(1.0);
+    double g0_p = imid(g_iv);
+    I dg_p = isub(g_iv, ipt(g0_p));
+    I ddg_p = isub(dg_p, ipt(imid(dg_p)));
+    I de_p = isub(eps_pt, ipt(imid(eps_pt)));
+    Aff bg_slot[3];
+    I y[NRBG], yb[NRBG];
+    if (!(g_lo < g_hi)) return 0;
+    if (!init_rbg_mvt(x0, eps_pt, g0_p, 0.0, 0.0, dg_p, bg_slot, NULL)) return 0;
+    for (x_cur = x_start; x_cur < X_star - 1e-12; ) {
+        double h = step_size_x(x_cur);
+        if (x_cur + h > X_star) h = X_star - x_cur;
+        if (!rbg_mvt_step_aff(ipt(x_cur), h, eps_pt, g0_p, 0.0, 0.0, dg_p, bg_slot, yb, NULL, NULL, NULL, NULL, NULL)) return 0;
+        if (!ipos(yb[2])) return 0;
+        x_cur += h;
+    }
+    rbg_mvt_eval_v(bg_slot, de_p, ddg_p, y);
+    if (!ipos(y[2])) return 0;
+
+    {
+        double em = imid(eps_pt);
+        I a_X = y[0], c_X = y[1], f_X = y[2];
+        I A_X = iadd(one, imul(eps_pt, a_X)), C_X = isub(one, imul(eps_pt, c_X));
+        I m_X = idiv(imul(ipt(0.5 * X_star), a_X), A_X);
+        I c_inf_base = idiv(iadd(c_X, a_X), A_X);
+        double f_max = ihi(f_X), dm_boot = 1e-3, dhat_hi = 1e-3, rho_abs_max = 2.0;
+        double Mh_lo = ilo(m_X), Mh_hi = ihi(m_X) + dm_boot, kdec = 0.6;
+        I Mh_iv = iiv(Mh_lo, Mh_hi), c_inf_iv, kap_iv;
+        double c1_f = 0.0, b_lo_f = 0.0, b_hi_f = 0.0, klo_f = 0.0, khi_f = 0.0;
+        int pass;
+        for (pass = 0; pass < 3; pass++) {
+            I d_tail_term = imul(idiv(C_X, A_X), iiv(0.0, dhat_hi));
+            c_inf_iv = iadd(c_inf_base, d_tail_term);
+            {
+                I kap2 = iadd(isub(c_inf_iv, g_iv), imul(eps_pt, imul(g_iv, c_inf_iv)));
+                if (!ipos(kap2)) return 0;
+                kap_iv = isqrt(kap2);
+            }
+            {
+                double km = imid(kap_iv), Mm = imid(Mh_iv), w02m, c2_f;
+                set_round_near();
+                w02m = 1.0 - em * km * km;
+                c1_f = -1.0 + Mm * (2.0 * w02m - 1.0) / km;
+                c2_f = (c1_f * c1_f + c1_f - 2.0 * em * Mm * km + 8.0 * em * Mm * Mm
+                        - 12.0 * em * em * Mm * Mm * km * km) / (2.0 * km);
+                klo_f = ihi(kap_iv) + 1e-4; khi_f = ilo(kap_iv) - 1e-4;
+                b_lo_f = c2_f - 0.50; b_hi_f = c2_f + 0.50;
+                set_round_up();
+                c1_f = to_dyadic24(c1_f); klo_f = to_dyadic24(klo_f); khi_f = to_dyadic24(khi_f);
+                b_lo_f = to_dyadic24(b_lo_f); b_hi_f = to_dyadic24(b_hi_f);
+            }
+            {
+                I u_all = iiv(0.0, ihi(iinv(ipt(X_star))));
+                I u2_all = isq(u_all);
+                I rhi_all = iadd(ipt(-khi_f), iadd(imul(ipt(c1_f), u_all), imul(ipt(b_hi_f), u2_all)));
+                I rlo_all = iadd(ipt(-klo_f), iadd(imul(ipt(c1_f), u_all), imul(ipt(b_lo_f), u2_all)));
+                if (!(ihi(rhi_all) < -0.4)) return 0;
+                kdec = ilo(ineg(rhi_all));
+                rho_abs_max = dmax(imag(rhi_all), imag(rlo_all));
+            }
+            {
+                I kI = ipt(kdec), k2 = imul(kI, ipt(2.0)), X_I = ipt(X_star);
+                I I1 = iadd(idiv(X_I, k2), iinv(isq(k2)));
+                I I2 = iadd(idiv(isq(X_I), k2), iadd(idiv(iscale(X_I, 2.0), isq(k2)),
+                                                     idiv(ipt(2.0), imul(k2, isq(k2)))));
+                I wt2_max = iadd(one, imul(eps_pt, g_iv));
+                I C_max = ipt(ihi(C_X));
+                I A_den = isub(one, idiv(iscale(imul(eps_pt, ipt(Mh_hi)), 2.0), X_I));
+                if (!ipos(A_den)) return 0;
+                I A_max = iinv(A_den);
+                I coeff_m = iscale(iadd(iadd(imul(wt2_max, C_max), one), imul(eps_pt, isq(ipt(rho_abs_max)))), 0.5);
+                I dm_new = imul(imul(coeff_m, isq(ipt(f_max))), I2);
+                I coeff_nu = iscale(iadd(imul(A_max, imul(wt2_max, C_max)), imul(eps_pt, isq(ipt(rho_abs_max)))), 2.0);
+                I dnu_new = imul(imul(coeff_nu, isq(ipt(f_max))), I1);
+                if (pass == 2) {
+                    if (!(ihi(dm_new) <= dm_boot && ihi(dnu_new) <= dhat_hi)) return 0;
+                    Mh_iv = iiv(ilo(m_X), ihi(iadd(m_X, dm_new)));
+                } else {
+                    dm_boot = ihi(dm_new) * 2.0 + 1e-12;
+                    dhat_hi = ihi(dnu_new) * 2.0 + 1e-12;
+                    Mh_hi = ihi(m_X) + dm_boot;
+                    Mh_iv = iiv(Mh_lo, Mh_hi);
+                }
+            }
+        }
+        tc_out->M_hat = Mh_iv; tc_out->c_inf_hat = c_inf_iv; tc_out->kap_hat = kap_iv;
+        tc_out->eps_iv = eps_pt;
+        tc_out->c1_f = c1_f; tc_out->b_lo_f = b_lo_f; tc_out->b_hi_f = b_hi_f;
+        tc_out->klo_f = klo_f; tc_out->khi_f = khi_f;
+        tc_out->kdec = kdec; tc_out->f_max = f_max; tc_out->dhat_tail = dhat_hi; tc_out->X_star = X_star;
+
+        if (!(ilo(imul(ipt(kdec), ipt(X_star))) > 1.0)) return 0;
+        if (!(ilo(imul(ipt(2.0), imul(ipt(kdec), ipt(X_star)))) > 3.0)) return 0;
+        if (!(ilo(idiv(iscale(Mh_iv, 2.0), isq(ipt(X_star)))) >
+              ihi(imul(eps_pt, imul(ipt(X_star), isq(ipt(f_max))))))) return 0;
+        if (!verify_rfunnel_egress_with_tail(tc_out, tc_out, X_star)) return 0;
+
+        /* FIRST-EXIT point shooting at g_lo (exits above) and g_hi (exits below) */
+        {
+            double x_max_ext = X_star + 25.0;
+            int side;
+            for (side = 0; side < 2; side++) {
+                double g_s = (side == 0) ? g_lo : g_hi;
+                I gs = ipt(g_s);
+                Aff sh[3];
+                I ys[NRBG], yb2[NRBG], rho_prev;
+                int exited = 0;
+                if (!init_rbg_mvt(x0, eps_pt, g_s, 0.0, 0.0, ipt(0.0), sh, NULL)) return 0;
+                for (x_cur = x_start; x_cur < X_star - 1e-12; ) {
+                    double h = step_size_x(x_cur);
+                    if (x_cur + h > X_star) h = X_star - x_cur;
+                    if (!rbg_mvt_step_aff(ipt(x_cur), h, eps_pt, g_s, 0.0, 0.0, ipt(0.0), sh, yb2, NULL, NULL, NULL, NULL, NULL)) return 0;
+                    if (!ipos(yb2[2])) return 0;
+                    x_cur += h;
+                }
+                rbg_mvt_eval_v(sh, de_p, ipt(0.0), ys);
+                if (!ipos(ys[2])) return 0;
+                rho_prev = idiv(ys[3], ys[2]);
+                {
+                    I rlo_X, rhi_X;
+                    eval_rfunnel_barriers(klo_f, khi_f, c1_f, b_lo_f, b_hi_f, ipt(X_star), &rlo_X, &rhi_X);
+                    if (side == 0) {
+                        if (ilo(rho_prev) > ihi(rhi_X)) exited = 1;
+                        else if (!(ilo(rho_prev) > ihi(rlo_X))) return 0;
+                    } else {
+                        if (ihi(rho_prev) < ilo(rlo_X)) exited = 1;
+                        else if (!(ihi(rho_prev) < ilo(rhi_X))) return 0;
+                    }
+                }
+                for (x_cur = X_star; !exited && x_cur < x_max_ext; ) {
+                    double h = step_size_x(x_cur);
+                    double x_next = x_cur + h;
+                    I rlo_st, rhi_st, rlo_en, rhi_en, rho_st, rho_en;
+                    if (!rbg_mvt_step_aff(ipt(x_cur), h, eps_pt, g_s, 0.0, 0.0, ipt(0.0), sh, yb2, NULL, NULL, NULL, NULL, NULL)) break;
+                    if (!ipos(yb2[2])) break;
+                    rho_st = enclose_rrho_step(ipt(x_cur), h, eps_pt, gs, rho_prev, yb2[0], yb2[1], yb2[2], yb2[3]);
+                    eval_rfunnel_barriers(klo_f, khi_f, c1_f, b_lo_f, b_hi_f, iiv(x_cur, x_next), &rlo_st, &rhi_st);
+                    if (side == 0) {
+                        if (!(ilo(rho_st) > ihi(rlo_st))) break;
+                    } else {
+                        if (!(ihi(rho_st) < ilo(rhi_st))) break;
+                    }
+                    rbg_mvt_eval_v(sh, de_p, ipt(0.0), ys);
+                    if (!ipos(ys[2])) break;
+                    rho_en = idiv(ys[3], ys[2]);
+                    eval_rfunnel_barriers(klo_f, khi_f, c1_f, b_lo_f, b_hi_f, ipt(x_next), &rlo_en, &rhi_en);
+                    if (side == 0) {
+                        if (ilo(rho_en) > ihi(rhi_en)) { exited = 1; break; }
+                    } else {
+                        if (ihi(rho_en) < ilo(rlo_en)) { exited = 1; break; }
+                    }
+                    rho_prev = rho_en;
+                    x_cur = x_next;
+                }
+                if (!exited) return 0;
+            }
+        }
+    }
+    return !g_bad;
+}
+
+/* Verify that two adjacent leaves L1, L2 meeting at eps_pt enclose the EXACT SAME unique solution! */
+static int verify_rseam_point(I eps_pt, const LeafEnd *L1, const LeafEnd *L2) {
+    I c1 = iadd(ipt(L1->g0), imul(ipt(L1->g1), isub(eps_pt, ipt(L1->em))));
+    I c2 = iadd(ipt(L2->g0), imul(ipt(L2->g1), isub(eps_pt, ipt(L2->em))));
+    I lo1 = isub(c1, ipt(L1->dg_rad)), hi1 = iadd(c1, ipt(L1->dg_rad));
+    I lo2 = isub(c2, ipt(L2->dg_rad)), hi2 = iadd(c2, ipt(L2->dg_rad));
+    /* Inner guaranteed subset of G1 cap G2 for every eps in eps_pt */
+    double g_lo = dmax(ihi(lo1), ihi(lo2));
+    double g_hi = dmin(ilo(hi1), ilo(hi2));
+    double X_min = dmin(L1->tc.X_star, L2->tc.X_star);
+    double X_max = dmax(L1->tc.X_star, L2->tc.X_star);
+    RTailCert tc_cap;
+    if (!(g_lo < g_hi)) return 0;
+    if (!certify_rbg_point_shoot(eps_pt, g_lo, g_hi, X_min, &tc_cap)) return 0;
+    if (!verify_rfunnel_egress_with_tail(&L1->tc, &tc_cap, L1->tc.X_star)) return 0;
+    if (!verify_rfunnel_egress_with_tail(&L2->tc, &tc_cap, L2->tc.X_star)) return 0;
+    (void)X_max;
+    return !g_bad;
+}
+
 /* ==================== Certify One Continuous Rescaled Subinterval [eps_a, eps_b] ==================== */
 
 typedef struct {
@@ -3095,6 +3597,7 @@ typedef struct {
     double rk_eig_lo;
     double mtail_eig_lo;
     RTailCert tc;
+    LeafEnd end_rec;
 } RModeCert;
 
 static __attribute__((noinline)) int certify_rescaled_subinterval(I eps_iv, double X_star,
@@ -3215,11 +3718,13 @@ static __attribute__((noinline)) int certify_rescaled_subinterval(I eps_iv, doub
                 b_lo_f = to_dyadic24(b_lo_f); b_hi_f = to_dyadic24(b_hi_f);
             }
             {
-                double umax = 1.0 / X_star;
-                double rhi_max = -khi_f + dmax(0.0, c1_f * umax) + dmax(0.0, b_hi_f) * umax * umax;
-                if (!(rhi_max < -0.4)) return 0;
-                kdec = -rhi_max;
-                rho_abs_max = klo_f + dabs(c1_f) * umax + dmax(dabs(b_lo_f), dabs(b_hi_f)) * umax * umax;
+                I u_all = iiv(0.0, ihi(iinv(ipt(X_star))));
+                I u2_all = isq(u_all);
+                I rhi_all = iadd(ipt(-khi_f), iadd(imul(ipt(c1_f), u_all), imul(ipt(b_hi_f), u2_all)));
+                I rlo_all = iadd(ipt(-klo_f), iadd(imul(ipt(c1_f), u_all), imul(ipt(b_lo_f), u2_all)));
+                if (!(ihi(rhi_all) < -0.4)) return 0;
+                kdec = ilo(ineg(rhi_all));
+                rho_abs_max = dmax(imag(rhi_all), imag(rlo_all));
             }
             {
                 I kI = ipt(kdec), k2 = imul(kI, ipt(2.0)), X_I = ipt(X_star);
@@ -3228,7 +3733,9 @@ static __attribute__((noinline)) int certify_rescaled_subinterval(I eps_iv, doub
                                                      idiv(ipt(2.0), imul(k2, isq(k2)))));
                 I wt2_max = iadd(one, imul(eps_iv, gam_iv));
                 I C_max = ipt(ihi(C_X));
-                I A_max = iinv(isub(one, idiv(iscale(imul(eps_iv, ipt(Mh_hi)), 2.0), X_I)));
+                I A_den = isub(one, idiv(iscale(imul(eps_iv, ipt(Mh_hi)), 2.0), X_I));
+                if (!ipos(A_den)) return 0;
+                I A_max = iinv(A_den);
                 I coeff_m = iscale(iadd(iadd(imul(wt2_max, C_max), one), imul(eps_iv, isq(ipt(rho_abs_max)))), 0.5);
                 I dm_new = imul(imul(coeff_m, isq(ipt(f_max))), I2);
                 I coeff_nu = iscale(iadd(imul(A_max, imul(wt2_max, C_max)), imul(eps_iv, isq(ipt(rho_abs_max)))), 2.0);
@@ -3245,21 +3752,33 @@ static __attribute__((noinline)) int certify_rescaled_subinterval(I eps_iv, doub
             }
         }
 
-        /* Verify rescaled rho-funnel strict exit across 32 u-subintervals on [0, 1/X*] */
+        /* Verify rescaled rho-funnel strict exit across 32 contiguous u-subintervals on [0, 1/X*]
+         * and finite-resident-prefix conditions: kdec*X* > 1, 2*kdec*X* > 3, 2*M_hat/X*^2 > eps*X**f_max^2 */
         {
             int nu_sub = 32, j;
-            double umax = 1.0 / X_star;
-            I dtil_hi = idiv(ipt(dhat_hi), isub(one, imul(eps_iv, ipt(dhat_hi))));
-            I dtil = iiv(0.0, ihi(dtil_hi));
-            I w_eff = iadd(isub(isq(kap_iv), dtil), imul(eps_iv, imul(isq(kap_iv), dtil)));
-            I eps2 = isq(eps_iv), Mh2 = isq(Mh_iv);
-            I xf2_box = iiv(0.0, X_star * f_max * f_max);
-            if (!(2.0 * kdec * X_star > 1.0)) return 0;
-            /* Verify nu' > 0 on [X*, inf) (sufficient: 2 M_hat / X*^2 > eps * X* * f_max^2) */
-            if (!(2.0 * ilo(Mh_iv) / (X_star * X_star) > ihi(eps_iv) * X_star * f_max * f_max)) return 0;
+            double u_grid[33];
+            I dtil_den = isub(one, imul(eps_iv, ipt(dhat_hi)));
+            I dtil_hi, dtil, w_eff, eps2, Mh2, xf2_box;
+            if (!ipos(dtil_den)) return 0;
+            dtil_hi = idiv(ipt(dhat_hi), dtil_den);
+            dtil = iiv(0.0, ihi(dtil_hi));
+            w_eff = iadd(isub(isq(kap_iv), dtil), imul(eps_iv, imul(isq(kap_iv), dtil)));
+            eps2 = isq(eps_iv); Mh2 = isq(Mh_iv);
+            xf2_box = iiv(0.0, ihi(imul(ipt(X_star), isq(ipt(f_max)))));
+            if (!(ilo(imul(ipt(kdec), ipt(X_star))) > 1.0)) return 0;
+            if (!(ilo(imul(ipt(2.0), imul(ipt(kdec), ipt(X_star)))) > 3.0)) return 0;
+            if (!(ilo(idiv(iscale(Mh_iv, 2.0), isq(ipt(X_star)))) >
+                  ihi(imul(eps_iv, imul(ipt(X_star), isq(ipt(f_max))))))) return 0;
+
+            u_grid[0] = 0.0;
+            for (j = 1; j < nu_sub; j++) {
+                u_grid[j] = ilo(idiv(ipt((double)j), imul(ipt((double)nu_sub), ipt(X_star))));
+                if (u_grid[j] < u_grid[j - 1]) u_grid[j] = u_grid[j - 1];
+            }
+            u_grid[nu_sub] = ihi(iinv(ipt(X_star)));
 
             for (j = 0; j < nu_sub; j++) {
-                I uI = iiv(umax * j / nu_sub, umax * (j + 1) / nu_sub);
+                I uI = iiv(u_grid[j], u_grid[j + 1]);
                 I u2 = isq(uI);
                 I Ainv = isub(one, imul(iscale(imul(eps_iv, Mh_iv), 2.0), uI));
                 if (!ipos(Ainv)) return 0;
@@ -3289,46 +3808,81 @@ static __attribute__((noinline)) int certify_rescaled_subinterval(I eps_iv, doub
             }
         }
 
-        /* MVT shooting exit at dg = -dg_rad (exits above) and +dg_rad (exits below) for ALL eps in eps_iv,
-         * verified across 4 contiguous sub-slices covering [eps_lo, eps_hi] so sh[1] stays tight! */
+        /* FIRST-EXIT MVT shooting at dg = -dg_rad (exits above) and +dg_rad (exits below) for ALL eps in eps_iv,
+         * retaining midpoint deviation ddgs = dgs - imid(dgs) and ruling out opposite earlier exit on EVERY step! */
         {
             double x_max_ext = X_star + 20.0;
             int side, ns = (iwid(eps_iv) > 0.0) ? 4 : 1, sl;
+            double e_grid[5];
+            e_grid[0] = ilo(eps_iv);
+            e_grid[ns] = ihi(eps_iv);
+            for (sl = 1; sl < ns; sl++) {
+                I pt = iadd(ipt(e_grid[0]), idiv(imul(isub(ipt(e_grid[ns]), ipt(e_grid[0])), ipt((double)sl)), ipt((double)ns)));
+                e_grid[sl] = imid(pt);
+                if (e_grid[sl] < e_grid[sl - 1]) e_grid[sl] = e_grid[sl - 1];
+                if (e_grid[sl] > e_grid[ns]) e_grid[sl] = e_grid[ns];
+            }
             for (side = 0; side < 2; side++) {
                 double sgn = (side == 0) ? -1.0 : 1.0;
                 for (sl = 0; sl < ns; sl++) {
-                    double ea = ilo(eps_iv), eb = ihi(eps_iv);
-                    double sa_d, sb_d, sub_em;
-                    I sub_e, sub_de, dgs;
+                    double sub_em;
+                    I sub_e = iiv(e_grid[sl], e_grid[sl + 1]);
+                    I sub_de, dgs, ddgs, gam_sh, rho_prev;
                     Aff sh[3]; I ys[4], yb[4]; int exited = 0;
-                    set_round_down(); sa_d = ea + (eb - ea) * (double)sl / (double)ns;
-                    set_round_up();   sb_d = ea + (eb - ea) * (double)(sl + 1) / (double)ns;
-                    if (sl == 0) sa_d = ea;
-                    if (sl == ns - 1) sb_d = eb;
-                    sub_e = iiv(sa_d, sb_d);
                     sub_em = imid(sub_e);
                     sub_de = isub(sub_e, ipt(sub_em));
-                    /* Exact linear tangent shift: g0 + g1*(eps - em) + sgn*dg_rad = g0 + g1*(sub_em - em) + sgn*dg_rad + g1*(eps - sub_em) */
+                    /* Exact linear tangent shift with midpoint deviation ddgs RETAINED! */
                     dgs = iadd(imul(ipt(g1), isub(ipt(sub_em), ipt(em))), ipt(sgn * dg_rad));
+                    ddgs = isub(dgs, ipt(imid(dgs)));
+                    gam_sh = iadd(ipt(g0), iadd(imul(ipt(g1), sub_de), dgs));
                     if (!init_rbg_mvt(x0, sub_e, g0, g1, 0.0, dgs, sh, NULL)) return 0;
-                    for (x_cur = x_start; x_cur < x_max_ext; ) {
+                    /* Phase A: integrate strictly to X_star, certifying f > 0 on every step */
+                    for (x_cur = x_start; x_cur < X_star - 1e-12; ) {
                         double h = step_size_x(x_cur);
-                        if (!rbg_mvt_step_aff(ipt(x_cur), h, sub_e, g0, g1, 0.0, dgs, sh, yb, NULL, NULL, NULL, NULL, NULL)) break;
-                        rbg_mvt_eval_v(sh, sub_de, ipt(0.0), ys);
+                        if (x_cur + h > X_star) h = X_star - x_cur;
+                        if (!rbg_mvt_step_aff(ipt(x_cur), h, sub_e, g0, g1, 0.0, dgs, sh, yb, NULL, NULL, NULL, NULL, NULL)) return 0;
+                        if (!ipos(yb[2])) return 0;
                         x_cur += h;
+                    }
+                    rbg_mvt_eval_v(sh, sub_de, ddgs, ys);
+                    if (!ipos(ys[2])) return 0;
+                    rho_prev = idiv(ys[3], ys[2]);
+                    {
+                        I rlo_X, rhi_X;
+                        eval_rfunnel_barriers(klo_f, khi_f, c1_f, b_lo_f, b_hi_f, ipt(X_star), &rlo_X, &rhi_X);
                         if (side == 0) {
-                            if (ipos(ys[3])) { exited = 1; break; }
-                            if (x_cur >= X_star && ipos(ys[2])) {
-                                double u = 1.0 / x_cur, rh = -khi_f + c1_f * u + b_hi_f * u * u;
-                                if (ilo(idiv(ys[3], ys[2])) > rh) { exited = 1; break; }
-                            }
+                            if (ilo(rho_prev) > ihi(rhi_X)) exited = 1;
+                            else if (!(ilo(rho_prev) > ihi(rlo_X))) return 0;
                         } else {
-                            if (ineg_s(ys[2])) { exited = 1; break; }
-                            if (x_cur >= X_star && ipos(ys[2])) {
-                                double u = 1.0 / x_cur, rl = -klo_f + c1_f * u + b_lo_f * u * u;
-                                if (ihi(idiv(ys[3], ys[2])) < rl) { exited = 1; break; }
-                            }
+                            if (ihi(rho_prev) < ilo(rlo_X)) exited = 1;
+                            else if (!(ihi(rho_prev) < ilo(rhi_X))) return 0;
                         }
+                    }
+                    /* Phase B: step past X_star until FIRST exit, ruling out opposite earlier exit! */
+                    for (x_cur = X_star; !exited && x_cur < x_max_ext; ) {
+                        double h = step_size_x(x_cur);
+                        double x_next = x_cur + h;
+                        I rlo_st, rhi_st, rlo_en, rhi_en, rho_st, rho_en;
+                        if (!rbg_mvt_step_aff(ipt(x_cur), h, sub_e, g0, g1, 0.0, dgs, sh, yb, NULL, NULL, NULL, NULL, NULL)) break;
+                        if (!ipos(yb[2])) break;
+                        rho_st = enclose_rrho_step(ipt(x_cur), h, sub_e, gam_sh, rho_prev, yb[0], yb[1], yb[2], yb[3]);
+                        eval_rfunnel_barriers(klo_f, khi_f, c1_f, b_lo_f, b_hi_f, iiv(x_cur, x_next), &rlo_st, &rhi_st);
+                        if (side == 0) {
+                            if (!(ilo(rho_st) > ihi(rlo_st))) break;
+                        } else {
+                            if (!(ihi(rho_st) < ilo(rhi_st))) break;
+                        }
+                        rbg_mvt_eval_v(sh, sub_de, ddgs, ys);
+                        if (!ipos(ys[2])) break;
+                        rho_en = idiv(ys[3], ys[2]);
+                        eval_rfunnel_barriers(klo_f, khi_f, c1_f, b_lo_f, b_hi_f, ipt(x_next), &rlo_en, &rhi_en);
+                        if (side == 0) {
+                            if (ilo(rho_en) > ihi(rhi_en)) { exited = 1; break; }
+                        } else {
+                            if (ihi(rho_en) < ilo(rlo_en)) { exited = 1; break; }
+                        }
+                        rho_prev = rho_en;
+                        x_cur = x_next;
                     }
                     if (!exited) return 0;
                 }
@@ -3340,6 +3894,15 @@ static __attribute__((noinline)) int certify_rescaled_subinterval(I eps_iv, doub
         mc->tc.c1_f = c1_f; mc->tc.b_lo_f = b_lo_f; mc->tc.b_hi_f = b_hi_f;
         mc->tc.klo_f = klo_f; mc->tc.khi_f = khi_f;
         mc->tc.kdec = kdec; mc->tc.f_max = f_max; mc->tc.dhat_tail = dhat_hi; mc->tc.X_star = X_star;
+
+        /* Certify rescaled non-decay of f_gamma on EVERY leaf -> proves UNIQUENESS of gamma_*(eps)! */
+        {
+            I vg_X[4];
+            aff_to_box(&slot[2], vg_X);
+            if (!certify_rescaled_nondecay(&mc->tc, gam_iv, yv_X, vg_X)) return 0;
+        }
+        mc->end_rec.em = em; mc->end_rec.g0 = g0; mc->end_rec.g1 = g1; mc->end_rec.dg_rad = dg_rad;
+        mc->end_rec.tc = mc->tc;
     }
 
     /* 4. Build rescaled Riccati witness K0, K1, K2 and certify R(X*) + K(X*) > 0 AND M_tail > 0 */
@@ -3424,30 +3987,200 @@ static __attribute__((noinline)) int certify_rescaled_subinterval(I eps_iv, doub
     return !g_bad;
 }
 
-/* Deterministic adaptive bisection over exact rational interval [p_lo/den, p_hi/den] */
+/* Remove unused verify_rbg_in_funnel_interval helper (X_min bridge handles all X* jumps!) */
+static int verify_rcan_bridge(I eps_pt, const LeafEnd *L, double X_can, double dg_can) {
+    double g0c, g1c, g2c;
+    double g_lo, g_hi;
+    I L_c = iadd(ipt(L->g0), imul(ipt(L->g1), isub(eps_pt, ipt(L->em))));
+    I L_lo = isub(L_c, ipt(L->dg_rad)), L_hi = iadd(L_c, ipt(L->dg_rad));
+    RTailCert tc_can;
+    eval_gam_witness(imid(eps_pt), &g0c, &g1c, &g2c);
+    g_lo = ilo(isub(ipt(g0c), ipt(dg_can)));
+    g_hi = ihi(iadd(ipt(g0c), ipt(dg_can)));
+    /* Require canonical bracket [g_lo, g_hi] subset L's certified gamma bracket at eps_pt! */
+    if (!(g_lo >= ihi(L_lo) && g_hi <= ilo(L_hi))) return 0;
+    if (!certify_rbg_point_shoot(eps_pt, g_lo, g_hi, X_can, &tc_can)) return 0;
+    if (!verify_rfunnel_egress_with_tail(&L->tc, &tc_can, L->tc.X_star)) return 0;
+    return !g_bad;
+}
+
+/* Exact rational printing for task endpoints p/den (den in {1000, 1000000}) with 6 decimal digits */
+static void print_rat6(int64_t p, int64_t den) {
+    int64_t scaled = p * (1000000LL / den);
+    printf("%lld.%06lld", (long long)(scaled / 1000000LL), (long long)(scaled % 1000000LL));
+}
+
+static double canonical_dg_at(double eps) {
+    return (eps >= 0.2705 && eps <= 0.2715) ? 1.0e-9 : 1.0e-8;
+}
+
+/* Verify that an unrescaled Kaup point bracket [wt_lo, wt_hi] at sigma0 = p/q (certified in
+ * mbs_kaup_cert.c at R_kaup) identifies the EXACT SAME unique solution as the rescaled branch cover!
+ * Uses: (1) gam_k = (wt^2-1)/s0 subset G_can(s0) subset G_branch(s0);
+ *       (2) canonical point shooting at X_can = 7.5 + funnel egress into branch leaf;
+ *       (3) direct residence of gam_k in F_can on [7.5, X_kaup] + egress on [X_kaup, inf)! */
+static int verify_kaup_to_rescaled_bridge(int64_t num, int64_t den,
+                                          double wt_mid, double eps_w,
+                                          double R_kaup, double X_star_task) {
+    I s0 = irat(num, den), one = ipt(1.0);
+    double wt_lo = ilo(isub(ipt(wt_mid), ipt(eps_w)));
+    double wt_hi = ihi(iadd(ipt(wt_mid), ipt(eps_w)));
+    I wt_iv = iiv(wt_lo, wt_hi);
+    I gam_k = idiv(isub(isq(wt_iv), one), s0);
+    double g0c, g1c, g2c;
+    double dg_can = canonical_dg_at(imid(s0));
+    double g_lo, g_hi;
+    double X_kaup = ihi(imul(ipt(R_kaup), isqrt(s0)));
+    RTailCert tc_can, tc_k;
+    /* 1. Canonical bracket G_can at X_can = 7.5 (passes first-exit shooting!) */
+    eval_gam_witness(imid(s0), &g0c, &g1c, &g2c);
+    g_lo = ilo(isub(ipt(g0c), ipt(dg_can)));
+    g_hi = ihi(iadd(ipt(g0c), ipt(dg_can)));
+    if (!(ilo(gam_k) >= g_lo && ihi(gam_k) <= g_hi)) return 0;
+    if (!certify_rbg_point_shoot(s0, g_lo, g_hi, 7.5, &tc_can)) return 0;
+
+    /* 2. Integrate gam_k from 0 to X_hi = max(7.5, X_kaup): verify residence in F_can on [7.5, X_hi]
+     *    and compute tail bounds tc_k at X_hi, then verify F_can egress on [X_hi, inf)! */
+    {
+        double x_start = 0.03125, x_cur;
+        double X_hi = dmax(7.5, X_kaup);
+        /* Round X_hi up to exact 1/32 dyadic grid */
+        double X_hi_g = (double)((int64_t)(X_hi * 32.0 + 1.0)) / 32.0;
+        I x0 = ipt(x_start);
+        double g0_k = imid(gam_k);
+        I dg_k = isub(gam_k, ipt(g0_k));
+        I ddg_k = isub(dg_k, ipt(imid(dg_k)));
+        I de_k = isub(s0, ipt(imid(s0)));
+        Aff sh[3];
+        I y[NRBG], yb[NRBG];
+        if (!init_rbg_mvt(x0, s0, g0_k, 0.0, 0.0, dg_k, sh, NULL)) return 0;
+        for (x_cur = x_start; x_cur < X_hi_g - 1e-12; ) {
+            double h = step_size_x(x_cur);
+            double x_next;
+            I rho_prev = ipt(0.0);
+            if (x_cur < 7.5 && x_cur + h > 7.5) h = 7.5 - x_cur;
+            if (x_cur + h > X_hi_g) h = X_hi_g - x_cur;
+            x_next = x_cur + h;
+            if (x_cur >= 7.5 - 1e-12) {
+                rbg_mvt_eval_v(sh, de_k, ddg_k, y);
+                if (!ipos(y[2])) return 0;
+                rho_prev = idiv(y[3], y[2]);
+            }
+            if (!rbg_mvt_step_aff(ipt(x_cur), h, s0, g0_k, 0.0, 0.0, dg_k, sh, yb, NULL, NULL, NULL, NULL, NULL)) return 0;
+            if (!ipos(yb[2])) return 0;
+            if (x_cur >= 7.5 - 1e-12) {
+                I rlo_s, rhi_s;
+                I rho_s = enclose_rrho_step(ipt(x_cur), h, s0, gam_k, rho_prev, yb[0], yb[1], yb[2], yb[3]);
+                eval_rfunnel_barriers(tc_can.klo_f, tc_can.khi_f, tc_can.c1_f, tc_can.b_lo_f, tc_can.b_hi_f,
+                                      iiv(x_cur, x_next), &rlo_s, &rhi_s);
+                if (!(ilo(rho_s) > ihi(rlo_s) && ihi(rho_s) < ilo(rhi_s))) return 0;
+            }
+            x_cur = x_next;
+        }
+        rbg_mvt_eval_v(sh, de_k, ddg_k, y);
+        if (!ipos(y[2])) return 0;
+        /* Compute tail bounds at X_hi_g for the Kaup decaying solution in gam_k */
+        {
+            I a_X = y[0], c_X = y[1], f_X = y[2];
+            I A_X = iadd(one, imul(s0, a_X)), C_X = isub(one, imul(s0, c_X));
+            I m_X = idiv(imul(ipt(0.5 * X_hi_g), a_X), A_X);
+            I c_inf_base = idiv(iadd(c_X, a_X), A_X);
+            double f_max = ihi(f_X), dm_boot = 1e-3, dhat_hi = 1e-3, rho_abs_max = 2.0;
+            double Mh_lo = ilo(m_X), Mh_hi = ihi(m_X) + dm_boot, kdec = tc_can.kdec;
+            I Mh_iv = iiv(Mh_lo, Mh_hi), c_inf_iv, kap_iv;
+            int pass;
+            for (pass = 0; pass < 3; pass++) {
+                I d_tail_term = imul(idiv(C_X, A_X), iiv(0.0, dhat_hi));
+                c_inf_iv = iadd(c_inf_base, d_tail_term);
+                {
+                    I kap2 = iadd(isub(c_inf_iv, gam_k), imul(s0, imul(gam_k, c_inf_iv)));
+                    if (!ipos(kap2)) return 0;
+                    kap_iv = isqrt(kap2);
+                }
+                {
+                    I kI = ipt(kdec), k2 = imul(kI, ipt(2.0)), X_I = ipt(X_hi_g);
+                    I I1 = iadd(idiv(X_I, k2), iinv(isq(k2)));
+                    I I2 = iadd(idiv(isq(X_I), k2), iadd(idiv(iscale(X_I, 2.0), isq(k2)),
+                                                         idiv(ipt(2.0), imul(k2, isq(k2)))));
+                    I wt2_max = iadd(one, imul(s0, gam_k));
+                    I C_max = ipt(ihi(C_X));
+                    I A_den = isub(one, idiv(iscale(imul(s0, ipt(Mh_hi)), 2.0), X_I));
+                    if (!ipos(A_den)) return 0;
+                    I A_max = iinv(A_den);
+                    I coeff_m = iscale(iadd(iadd(imul(wt2_max, C_max), one), imul(s0, isq(ipt(rho_abs_max)))), 0.5);
+                    I dm_new = imul(imul(coeff_m, isq(ipt(f_max))), I2);
+                    I coeff_nu = iscale(iadd(imul(A_max, imul(wt2_max, C_max)), imul(s0, isq(ipt(rho_abs_max)))), 2.0);
+                    I dnu_new = imul(imul(coeff_nu, isq(ipt(f_max))), I1);
+                    if (pass == 2) {
+                        if (!(ihi(dm_new) <= dm_boot && ihi(dnu_new) <= dhat_hi)) return 0;
+                        Mh_iv = iiv(ilo(m_X), ihi(iadd(m_X, dm_new)));
+                    } else {
+                        dm_boot = ihi(dm_new) * 2.0 + 1e-12;
+                        dhat_hi = ihi(dnu_new) * 2.0 + 1e-12;
+                        Mh_hi = ihi(m_X) + dm_boot;
+                        Mh_iv = iiv(Mh_lo, Mh_hi);
+                    }
+                }
+            }
+            tc_k = tc_can;
+            tc_k.M_hat = Mh_iv; tc_k.c_inf_hat = c_inf_iv; tc_k.kap_hat = kap_iv;
+            tc_k.eps_iv = s0; tc_k.f_max = f_max; tc_k.dhat_tail = dhat_hi; tc_k.X_star = X_hi_g;
+            if (!verify_rfunnel_egress_with_tail(&tc_can, &tc_k, X_hi_g)) return 0;
+        }
+    }
+
+    /* 3. Certify rescaled point leaf at s0 with X_star_task (includes nondecay -> uniqueness!)
+     *    and verify G_can subset G_branch + F_branch egress for tc_can! */
+    {
+        RModeCert mc_pt;
+        I L_c, L_lo, L_hi;
+        int exp_modes = (num * 1000000LL < 271058LL * den) ? 0 : 1;
+        if (!certify_rescaled_subinterval(s0, X_star_task, exp_modes, 0, &mc_pt)) return 0;
+        L_c = iadd(ipt(mc_pt.end_rec.g0), imul(ipt(mc_pt.end_rec.g1), isub(s0, ipt(mc_pt.end_rec.em))));
+        L_lo = isub(L_c, ipt(mc_pt.end_rec.dg_rad));
+        L_hi = iadd(L_c, ipt(mc_pt.end_rec.dg_rad));
+        if (!(g_lo >= ihi(L_lo) && g_hi <= ilo(L_hi))) return 0;
+        if (!verify_rfunnel_egress_with_tail(&mc_pt.tc, &tc_can, X_star_task)) return 0;
+    }
+    return !g_bad;
+}
+
+/* Deterministic adaptive bisection over exact rational interval [p_lo/den, p_hi/den]
+ * with rigorous seam-gluing verification across every internal leaf boundary! */
 typedef struct {
     int n_leaves;
+    int n_seams;
     double min_rk;
     double min_mt;
 } CoverStats;
 
 static int certify_range_adaptive(int64_t p_lo, int64_t p_hi, int64_t den,
                                   double X_star, int expected_modes, int depth,
-                                  CoverStats *st) {
+                                  CoverStats *st, LeafEnd *first_end, LeafEnd *last_end) {
     I eps_iv = ihull(irat(p_lo, den), irat(p_hi, den));
     RModeCert mc;
     if (certify_rescaled_subinterval(eps_iv, X_star, expected_modes, 0, &mc)) {
         st->n_leaves++;
         if (mc.rk_eig_lo < st->min_rk) st->min_rk = mc.rk_eig_lo;
         if (mc.mtail_eig_lo < st->min_mt) st->min_mt = mc.mtail_eig_lo;
+        if (first_end) *first_end = mc.end_rec;
+        if (last_end)  *last_end  = mc.end_rec;
         return 1;
     }
     if (depth >= 4) return 0;
     {
         int64_t p_lo2 = p_lo * 2, p_hi2 = p_hi * 2, den2 = den * 2;
         int64_t p_mid = (p_lo2 + p_hi2) / 2;
-        return certify_range_adaptive(p_lo2, p_mid, den2, X_star, expected_modes, depth + 1, st) &&
-               certify_range_adaptive(p_mid, p_hi2, den2, X_star, expected_modes, depth + 1, st);
+        LeafEnd l_first, l_last, r_first, r_last;
+        if (!certify_range_adaptive(p_lo2, p_mid, den2, X_star, expected_modes, depth + 1, st, &l_first, &l_last))
+            return 0;
+        if (!certify_range_adaptive(p_mid, p_hi2, den2, X_star, expected_modes, depth + 1, st, &r_first, &r_last))
+            return 0;
+        if (!verify_rseam_point(irat(p_mid, den2), &l_last, &r_first)) return 0;
+        st->n_seams++;
+        if (first_end) *first_end = l_first;
+        if (last_end)  *last_end  = r_last;
+        return 1;
     }
 }
 
@@ -3507,8 +4240,8 @@ int main(int argc, char **argv) {
     int ntasks = build_tasks(tasks);
     int shard_id = 0, n_shards = 1, run_sabotage = 1;
     int all_ok = 1, i;
-    CoverStats st_sub = { 0, 1e100, 1e100 };
-    CoverStats st_sup = { 0, 1e100, 1e100 };
+    CoverStats st_sub = { 0, 0, 1e100, 1e100 };
+    CoverStats st_sup = { 0, 0, 1e100, 1e100 };
 
     if (argc == 4 && strcmp(argv[1], "--shard") == 0) {
         shard_id = atoi(argv[2]);
@@ -3521,9 +4254,13 @@ int main(int argc, char **argv) {
     }
 
     set_round_up();
+    if ((get_mxcsr() & 0xE040u) != 0x4000u) {
+        fprintf(stderr, "FATAL: MXCSR RC=+inf / FTZ=0 / DAZ=0 verification failed (0x%x)\n", get_mxcsr());
+        return 2;
+    }
     if (n_shards == 1) {
         printf("=== MINI-BOSON STAR GLOBAL CONTINUOUS BRANCH COVER (CONFORMAL SYMPLECTIC RESCALING) ===\n");
-        printf("Arithmetic: binary64 MXCSR RC=+inf, zero-libm, zero-FMA, zero-hwsqrt, zero-x87\n");
+        printf("Arithmetic: binary64 MXCSR RC=+inf (FTZ=0, DAZ=0), zero-libm, zero-FMA, zero-hwsqrt, zero-x87\n");
         printf("Rescaling:  x = sqrt(eps)*r, eps = sigma_0 in [0, 0.400] (regular down to Newtonian eps=0!)\n\n");
     } else {
         printf("--- SHARD %d / %d ---\n", shard_id, n_shards);
@@ -3531,7 +4268,8 @@ int main(int argc, char **argv) {
 
     for (i = 0; i < ntasks; i++) {
         if (i % n_shards != shard_id) continue;
-        CoverStats st = { 0, 1e100, 1e100 };
+        CoverStats st = { 0, 0, 1e100, 1e100 };
+        LeafEnd prev_end, cur_first, cur_last, task_first, task_last;
         int ok = 1, s_idx;
         int64_t span_p = tasks[i].p_hi - tasks[i].p_lo;
         int64_t den_s  = tasks[i].den * (int64_t)tasks[i].init_n;
@@ -3539,26 +4277,49 @@ int main(int argc, char **argv) {
         for (s_idx = 0; s_idx < tasks[i].init_n; s_idx++) {
             int64_t a_p = base_p + (int64_t)s_idx * span_p;
             int64_t b_p = a_p + span_p;
-            if (!certify_range_adaptive(a_p, b_p, den_s, tasks[i].X_star, tasks[i].expected_modes, 0, &st)) {
+            if (!certify_range_adaptive(a_p, b_p, den_s, tasks[i].X_star, tasks[i].expected_modes, 0,
+                                        &st, &cur_first, &cur_last)) {
                 ok = 0; break;
             }
+            if (s_idx == 0) {
+                task_first = cur_first;
+            } else {
+                if (!verify_rseam_point(irat(a_p, den_s), &prev_end, &cur_first)) { ok = 0; break; }
+                st.n_seams++;
+            }
+            prev_end = cur_last;
+            task_last = cur_last;
         }
-        double lo_d, hi_d;
-        set_round_near();
-        lo_d = (double)tasks[i].p_lo / (double)tasks[i].den;
-        hi_d = (double)tasks[i].p_hi / (double)tasks[i].den;
-        set_round_up();
-        printf("  task[%03d] [%0.6f, %0.6f] (%s, modes=%d, X*=%.1f): %s | leaves=%d",
-               i, lo_d, hi_d, tasks[i].branch_id == 0 ? "sub-Kaup  " : "super-Kaup",
+        /* Shard-independent canonical endpoint bridge at BOTH task endpoints (glues all 110 inter-task
+         * boundaries across shards via transitivity through the unique canonical bracket at X_can = 7.5!) */
+        if (ok) {
+            if (tasks[i].p_lo > 0) {
+                I ep_lo = irat(tasks[i].p_lo, tasks[i].den);
+                if (!verify_rcan_bridge(ep_lo, &task_first, 7.5, canonical_dg_at(imid(ep_lo)))) ok = 0;
+            }
+            if (ok) {
+                I ep_hi = irat(tasks[i].p_hi, tasks[i].den);
+                if (!verify_rcan_bridge(ep_hi, &task_last, 7.5, canonical_dg_at(imid(ep_hi)))) ok = 0;
+            }
+        }
+        printf("  task[%03d] [", i);
+        print_rat6(tasks[i].p_lo, tasks[i].den);
+        printf(", ");
+        print_rat6(tasks[i].p_hi, tasks[i].den);
+        printf("] (%s, modes=%d, X*=%.1f): %s | leaves=%d",
+               tasks[i].branch_id == 0 ? "sub-Kaup  " : "super-Kaup",
                tasks[i].expected_modes, tasks[i].X_star, ok ? "PASS" : "FAIL", st.n_leaves);
         if (ok) {
             CoverStats *tot = (tasks[i].branch_id == 0) ? &st_sub : &st_sup;
             tot->n_leaves += st.n_leaves;
+            tot->n_seams  += st.n_seams;
             if (st.min_rk < tot->min_rk) tot->min_rk = st.min_rk;
             if (st.min_mt < tot->min_mt) tot->min_mt = st.min_mt;
-            set_round_down();
-            printf(" | min eig(R+K)>=%.4f min eig(Mtail)>=%.5f\n", st.min_rk, st.min_mt);
-            set_round_up();
+            printf(" | min eig(R+K)>=");
+            print_dec_dir(st.min_rk, 4, 0);
+            printf(" min eig(Mtail)>=");
+            print_dec_dir(st.min_mt, 5, 0);
+            printf(" | hex: eig(R+K)>=%a eig(Mtail)>=%a\n", st.min_rk, st.min_mt);
         } else {
             printf("\n");
             all_ok = 0;
@@ -3568,15 +4329,37 @@ int main(int argc, char **argv) {
 
     if (n_shards == 1) {
         printf("\n[SUMMARY] CONTINUOUS BRANCH COVER\n");
-        set_round_down();
-        printf("  Sub-Kaup   [0.000000, 0.271038] (0 unstable modes): leaves=%d | min eig(R+K)>=%.4f min eig(Mtail)>=%.5f\n",
-               st_sub.n_leaves, st_sub.min_rk, st_sub.min_mt);
-        printf("  Super-Kaup [0.271078, 0.400000] (1 unstable mode) : leaves=%d | min eig(R+K)>=%.4f min eig(Mtail)>=%.5f\n",
-               st_sup.n_leaves, st_sup.min_rk, st_sup.min_mt);
-        set_round_up();
+        printf("  Sub-Kaup   [0.000000, 0.271038] (0 unstable modes): leaves=%d | min eig(R+K)>=", st_sub.n_leaves);
+        print_dec_dir(st_sub.min_rk, 4, 0);
+        printf(" min eig(Mtail)>=");
+        print_dec_dir(st_sub.min_mt, 5, 0);
+        printf(" | hex: %a %a\n", st_sub.min_rk, st_sub.min_mt);
+        printf("  Super-Kaup [0.271078, 0.400000] (1 unstable mode) : leaves=%d | min eig(R+K)>=", st_sup.n_leaves);
+        print_dec_dir(st_sup.min_rk, 4, 0);
+        printf(" min eig(Mtail)>=");
+        print_dec_dir(st_sup.min_mt, 5, 0);
+        printf(" | hex: %a %a\n", st_sup.min_rk, st_sup.min_mt);
     }
 
     if (run_sabotage) {
+        printf("\n[BRIDGES] KAUP-WINDOW & TABLE-1 RESCALED BRANCH IDENTITY BRIDGES\n");
+        {
+            int b_sL = verify_kaup_to_rescaled_bridge(271038, 1000000, 1.243148288009041, 1e-11, 19.0, 10.5);
+            int b_sR = verify_kaup_to_rescaled_bridge(271078, 1000000, 1.243196851977403, 1e-11, 19.0, 11.5);
+            int b_200 = verify_kaup_to_rescaled_bridge(200, 1000, 1.1639281192109143, 2e-11, 22.0, 7.5);
+            int b_250 = verify_kaup_to_rescaled_bridge(250, 1000, 1.2182534552221473, 2e-11, 20.0, 7.5);
+            int b_270 = verify_kaup_to_rescaled_bridge(270, 1000, 1.2418897191137090, 2e-11, 20.0, 8.5);
+            int b_271 = verify_kaup_to_rescaled_bridge(271, 1000, 1.2431021566567360, 2e-11, 20.0, 10.5);
+            int b_272 = verify_kaup_to_rescaled_bridge(272, 1000, 1.2443175747211672, 2e-11, 20.0, 8.5);
+            int b_300 = verify_kaup_to_rescaled_bridge(300, 1000, 1.2795964018069581, 2e-11, 18.0, 7.5);
+            int b_350 = verify_kaup_to_rescaled_bridge(350, 1000, 1.3490886627419796, 2e-11, 16.0, 7.5);
+            int b_all = b_sL && b_sR && b_200 && b_250 && b_270 && b_271 && b_272 && b_300 && b_350;
+            printf("  Kaup endpoints (sigma_L=0.271038, sigma_R=0.271078) == rescaled cover: %s\n",
+                   (b_sL && b_sR) ? "PASS" : "FAIL");
+            printf("  7 Table-1 amplitudes (0.200..0.350) == rescaled cover: %s\n",
+                   (b_200 && b_250 && b_270 && b_271 && b_272 && b_300 && b_350) ? "PASS" : "FAIL");
+            if (!b_all) all_ok = 0;
+        }
         RModeCert mc;
         printf("\n[SABOTAGE] RESCALED BRANCH SABOTAGE TESTS (ALL 4 MUST REJECT)\n");
         int rb1 = certify_rescaled_subinterval(ihull(irat(0, 10000), irat(1, 10000)), 8.5, 1, 0, &mc);

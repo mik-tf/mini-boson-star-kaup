@@ -55,19 +55,14 @@ static void set_mxcsr(unsigned int m) {
 
 static __attribute__((noinline)) void set_round_up(void) {
     unsigned int m = get_mxcsr();
-    m = (m & ~0x6000u) | 0x4000u; /* +inf */
-    set_mxcsr(m);
-}
-
-static __attribute__((noinline)) void set_round_down(void) {
-    unsigned int m = get_mxcsr();
-    m = (m & ~0x6000u) | 0x2000u; /* -inf */
+    /* Clear RC (bits 13-14), FTZ (bit 15, 0x8000), DAZ (bit 6, 0x0040); set RC = +inf */
+    m = (m & ~0xE040u) | 0x4000u;
     set_mxcsr(m);
 }
 
 static __attribute__((noinline)) void set_round_near(void) {
     unsigned int m = get_mxcsr();
-    m = (m & ~0x6000u); /* nearest-even */
+    m = (m & ~0xE040u); /* nearest-even, FTZ=0, DAZ=0 */
     set_mxcsr(m);
 }
 
@@ -204,16 +199,197 @@ static I isqrt(I a) {
     return r;
 }
 
-/* Certified printing: lower bound RC=-inf, upper bound RC=+inf */
-static __attribute__((noinline)) void print_iv(const char *fmt_lo, const char *fmt_hi, I a) {
-    double lo = -a.n, hi = a.h;
+/* ==================== Exact Zero-libm Directed Decimal Formatter ==================== */
+/* Converts binary64 x to decimal with exact outward directed rounding using multi-limb
+ * integer arithmetic, with zero reliance on libc printf honoring MXCSR rounding modes. */
+
+#define BLIMBS 72
+typedef struct { uint32_t d[BLIMBS]; } BigU;
+
+static void bu_zero(BigU *b) { int i; for (i = 0; i < BLIMBS; i++) b->d[i] = 0; }
+static int bu_is_zero(const BigU *b) {
+    int i; for (i = 0; i < BLIMBS; i++) if (b->d[i]) return 0;
+    return 1;
+}
+static void bu_set_u64(BigU *b, uint64_t v) {
+    bu_zero(b);
+    b->d[0] = (uint32_t)(v & 0xFFFFFFFFu);
+    b->d[1] = (uint32_t)(v >> 32);
+}
+static void bu_add_u32(BigU *b, uint32_t v) {
+    uint64_t c = v;
+    int i;
+    for (i = 0; i < BLIMBS && c; i++) {
+        uint64_t s = (uint64_t)b->d[i] + c;
+        b->d[i] = (uint32_t)(s & 0xFFFFFFFFu);
+        c = s >> 32;
+    }
+}
+static void bu_mul_u32(BigU *b, uint32_t m) {
+    uint64_t c = 0;
+    int i;
+    for (i = 0; i < BLIMBS; i++) {
+        uint64_t p = (uint64_t)b->d[i] * (uint64_t)m + c;
+        b->d[i] = (uint32_t)(p & 0xFFFFFFFFu);
+        c = p >> 32;
+    }
+}
+static uint32_t bu_div_u32(BigU *b, uint32_t d) {
+    uint64_t rem = 0;
+    int i;
+    for (i = BLIMBS - 1; i >= 0; i--) {
+        uint64_t cur = (rem << 32) | (uint64_t)b->d[i];
+        b->d[i] = (uint32_t)(cur / (uint64_t)d);
+        rem = cur % (uint64_t)d;
+    }
+    return (uint32_t)rem;
+}
+static void bu_shl(BigU *b, int bits) {
+    int w = bits / 32, r = bits % 32, i;
+    if (bits <= 0) return;
+    if (w >= BLIMBS) { bu_zero(b); return; }
+    if (w > 0) {
+        for (i = BLIMBS - 1; i >= w; i--) b->d[i] = b->d[i - w];
+        for (i = w - 1; i >= 0; i--) b->d[i] = 0;
+    }
+    if (r > 0) {
+        uint32_t carry = 0;
+        for (i = 0; i < BLIMBS; i++) {
+            uint32_t nv = (b->d[i] << r) | carry;
+            carry = b->d[i] >> (32 - r);
+            b->d[i] = nv;
+        }
+    }
+}
+static int bu_shr(BigU *b, int bits) {
+    int w = bits / 32, r = bits % 32, i, lost = 0;
+    if (bits <= 0) return 0;
+    if (w >= BLIMBS) {
+        lost = !bu_is_zero(b);
+        bu_zero(b);
+        return lost;
+    }
+    for (i = 0; i < w; i++) if (b->d[i]) lost = 1;
+    if (r > 0 && (b->d[w] & ((1u << r) - 1u))) lost = 1;
+    if (w > 0) {
+        for (i = 0; i < BLIMBS - w; i++) b->d[i] = b->d[i + w];
+        for (i = BLIMBS - w; i < BLIMBS; i++) b->d[i] = 0;
+    }
+    if (r > 0) {
+        uint32_t carry = 0;
+        for (i = BLIMBS - 1; i >= 0; i--) {
+            uint32_t nv = (b->d[i] >> r) | carry;
+            carry = b->d[i] << (32 - r);
+            b->d[i] = nv;
+        }
+    }
+    return lost;
+}
+static int bu_cmp(const BigU *a, const BigU *b) {
+    int i;
+    for (i = BLIMBS - 1; i >= 0; i--) {
+        if (a->d[i] < b->d[i]) return -1;
+        if (a->d[i] > b->d[i]) return 1;
+    }
+    return 0;
+}
+
+static __attribute__((noinline)) void print_dec_dir(double x, int prec, int sci, int show_plus, int round_up) {
+    uint64_t u = 0, mant, M;
+    int neg, ebits, e, mag_up, k;
+    char digs[256];
+    int nd = 0;
+    memcpy(&u, &x, sizeof(u));
+    neg = (int)(u >> 63);
+    ebits = (int)((u >> 52) & 0x7FFu);
+    mant = u & ((1ULL << 52) - 1ULL);
+    if (ebits == 0x7FF) { printf("NAN"); return; }
+    if (ebits == 0 && mant == 0) {
+        if (show_plus) putchar('+');
+        putchar('0');
+        if (prec > 0) {
+            putchar('.');
+            for (k = 0; k < prec; k++) putchar('0');
+        }
+        if (sci) printf("e+00");
+        return;
+    }
+    if (ebits > 0) { M = (1ULL << 52) | mant; e = ebits - 1023 - 52; }
+    else { M = mant; e = -1022 - 52; }
+    mag_up = neg ? !round_up : round_up;
+
+    if (!sci) {
+        BigU B;
+        int lost = 0, all_zero = 1, i;
+        bu_set_u64(&B, M);
+        for (k = 0; k < prec; k++) bu_mul_u32(&B, 10u);
+        if (e >= 0) bu_shl(&B, e);
+        else lost = bu_shr(&B, -e);
+        if (mag_up && lost) bu_add_u32(&B, 1u);
+        while (!bu_is_zero(&B) || nd < prec + 1) {
+            digs[nd++] = (char)('0' + bu_div_u32(&B, 10u));
+        }
+        for (i = 0; i < nd; i++) if (digs[i] != '0') all_zero = 0;
+        if (neg && !all_zero) putchar('-');
+        else if (show_plus) putchar('+');
+        for (i = nd - 1; i >= prec; i--) putchar(digs[i]);
+        if (prec > 0) {
+            putchar('.');
+            for (i = prec - 1; i >= 0; i--) putchar(digs[i]);
+        }
+    } else {
+        BigU lhs, rhs, rhs10, B;
+        int exp10 = 0, shift, lost = 0, i;
+        bu_set_u64(&lhs, M);
+        bu_set_u64(&rhs, 1ULL);
+        if (e >= 0) bu_shl(&lhs, e);
+        else bu_shl(&rhs, -e);
+        while (bu_cmp(&lhs, &rhs) < 0) { bu_mul_u32(&lhs, 10u); exp10--; }
+        rhs10 = rhs;
+        bu_mul_u32(&rhs10, 10u);
+        while (bu_cmp(&lhs, &rhs10) >= 0) { rhs = rhs10; bu_mul_u32(&rhs10, 10u); exp10++; }
+
+        shift = prec - exp10;
+        bu_set_u64(&B, M);
+        if (shift >= 0) {
+            for (k = 0; k < shift; k++) bu_mul_u32(&B, 10u);
+            if (e >= 0) bu_shl(&B, e);
+            else lost = bu_shr(&B, -e);
+        } else {
+            if (e >= 0) bu_shl(&B, e);
+            else lost = bu_shr(&B, -e);
+            for (k = 0; k < -shift; k++) if (bu_div_u32(&B, 10u) != 0) lost = 1;
+        }
+        if (mag_up && lost) bu_add_u32(&B, 1u);
+        while (!bu_is_zero(&B) || nd < prec + 1) {
+            digs[nd++] = (char)('0' + bu_div_u32(&B, 10u));
+        }
+        if (nd > prec + 1) {
+            for (i = 0; i < nd - 1; i++) digs[i] = digs[i + 1];
+            nd--;
+            exp10++;
+        }
+        if (neg) putchar('-');
+        else if (show_plus) putchar('+');
+        putchar(digs[nd - 1]);
+        if (prec > 0) {
+            putchar('.');
+            for (i = nd - 2; i >= 0; i--) putchar(digs[i]);
+        }
+        printf("e%c%02d", exp10 >= 0 ? '+' : '-', exp10 >= 0 ? exp10 : -exp10);
+    }
+}
+
+static __attribute__((noinline)) void print_iv_dir(int prec, int sci, int show_plus, I a) {
     printf("[");
-    set_round_down();
-    printf(fmt_lo, lo);
-    set_round_up();
+    print_dec_dir(-a.n, prec, sci, show_plus, 0);
     printf(", ");
-    printf(fmt_hi, hi);
+    print_dec_dir(a.h, prec, sci, show_plus, 1);
     printf("]");
+}
+
+static __attribute__((noinline)) void print_iv_hex(I a) {
+    printf("[%a, %a]", -a.n, a.h);
 }
 
 /* Deterministic dyadic quantization (2^-24) for heuristic witnesses so O0 == O2 */
@@ -316,7 +492,9 @@ static void bg_rhs(I r, I wt2, const I y[NBG], I dy[NBG]) {
                  imul(imul(A, isub(w2C, one)), phi));
 }
 
-static void puls_coeffs_sh(I r, I wt, const I bg[NBG], double lam_shift,
+static int izero_exact(I a) { return (a.n == 0.0) && (a.h == 0.0); }
+
+static void puls_coeffs_sh(I r, I wt, const I bg[NBG], I lam_shift,
                            I *q_out, I *m11_out, I *v12_out, I *m22_out) {
     I A = bg[0], C = bg[1], H = bg[2], phi = bg[3], psi = bg[4];
     I wt2 = isq(wt);
@@ -325,7 +503,7 @@ static void puls_coeffs_sh(I r, I wt, const I bg[NBG], double lam_shift,
     I A2C = imul(A2, C), AC = imul(A, C);
     I q = imul(wt, H);
     I q2 = isq(q);
-    I lamH2 = (lam_shift == 0.0) ? ipt(0.0) : iscale(isq(H), lam_shift);
+    I lamH2 = izero_exact(lam_shift) ? ipt(0.0) : imul(lam_shift, isq(H));
     I rphi = imul(r, phi);
     I rho = idiv(psi, phi);
     I rho2 = isq(rho);
@@ -376,7 +554,7 @@ static void puls_coeffs_sh(I r, I wt, const I bg[NBG], double lam_shift,
  * y3=R22*detU, y4=-R11*detU, y6=detP) + 1 symplectic defect s_symp = y2 + y5.
  * For true self-adjoint system (sab_v12_scale == 1.0), s_symp' = 0 identically! */
 static void full_rhs(I r, I wt, const I y[NFULL], I dy[NFULL],
-                     double sab_v12_scale, double lam_shift) {
+                     double sab_v12_scale, I lam_shift) {
     I wt2 = isq(wt);
     I q, m11, v12, m22, v12_2;
     I y1 = y[5], y2 = y[6], y3 = y[7], y4 = y[8], y6 = y[9];
@@ -450,7 +628,7 @@ static __attribute__((noinline)) void bg_taylor(I r0, I wt2, const I y0[NBG], T 
 }
 
 static __attribute__((noinline)) void full_taylor_ext(I r0, I wt, const I y0[NFULL], T y[NFULL],
-                                                      double sab_v12_scale, double lam_shift, T L_out[5]) {
+                                                      double sab_v12_scale, I lam_shift, T L_out[5]) {
     I wt2 = isq(wt), one = ipt(1.0);
     T tr, tr2, tinvr, tinvr2;
     T tA2, tAC, tA2C, tphi2, tphi3, tphi4, tpsi2, trho, trho2;
@@ -503,7 +681,7 @@ static __attribute__((noinline)) void full_taylor_ext(I r0, I wt, const I y0[NFU
 
         tq.c[k]  = imul(wt, y[2].c[k]);
         tq2.c[k] = tsq_k(&tq, k);
-        tH2.c[k] = (lam_shift == 0.0) ? ipt(0.0) : iscale(tsq_k(&y[2], k), lam_shift);
+        tH2.c[k] = izero_exact(lam_shift) ? ipt(0.0) : imul(lam_shift, tsq_k(&y[2], k));
 
         {
             I s = iscale(imul(wt2, tmul_k(&t_r2p4, &tA2C, k)), -2.0);
@@ -572,7 +750,7 @@ static __attribute__((noinline)) void full_taylor_ext(I r0, I wt, const I y0[NFU
 }
 
 static void full_taylor(I r0, I wt, const I y0[NFULL], T y[NFULL],
-                        double sab_v12_scale, double lam_shift) {
+                        double sab_v12_scale, I lam_shift) {
     full_taylor_ext(r0, wt, y0, y, sab_v12_scale, lam_shift, NULL);
 }
 
@@ -819,7 +997,8 @@ static int certify_bg_origin(I r0, I sigma0, I wt, BgOrigin *out, I y_end[NBG]) 
                        isubset(ph_n.c[k], ph.c[k]) && isubset(ps_n.c[k], ps.c[k]);
         }
         if (ok) {
-            /* Contraction verified! Use the tighter image (md_n, ...) as certified enclosure! */
+            /* Contraction verified! Also certify phi > 0 on ALL of [0, r0]! */
+            if (!ipos(tm_eval(ph_n, iiv(0.0, ihi(s0))))) return 0;
             out->md = md_n; out->A = A_n; out->C = C_n;
             out->H  = H_n;  out->ph = ph_n; out->ps = ps_n;
             y_end[0] = tm_eval(A_n, s0);
@@ -850,7 +1029,7 @@ static int certify_bg_origin(I r0, I sigma0, I wt, BgOrigin *out, I y_end[NBG]) 
 
 /* Certify Pulsation Modes 1 & 2 on [0, r0], convert to Plucker coords (y1,y2,y3,y4,y6,symp)
  * at r0, AND certify det(U(r))/r^3 > 0 on (0, r0]! */
-static int certify_puls_origin(I r0, I wt, const BgOrigin *bg, double lam_shift, I y_end[NFULL]) {
+static int certify_puls_origin(I r0, I wt, const BgOrigin *bg, I lam_shift, I y_end[NFULL]) {
     I u_col[2][4];
     I s0 = isq(r0), wt2 = isq(wt), sI = iiv(0.0, ihi(s0));
     TM4 A = bg->A, C = bg->C, H = bg->H, ph = bg->ph, ps = bg->ps, md = bg->md;
@@ -858,7 +1037,7 @@ static int certify_puls_origin(I r0, I wt, const BgOrigin *bg, double lam_shift,
     TM4 AC = tm_mul(A, C, s0);
     TM4 A2C = tm_mul(A2, C, s0);
     TM4 H2 = tm_mul(H, H, s0);
-    TM4 lamH2 = (lam_shift == 0.0) ? tm_zero() : tm_scale(H2, ipt(lam_shift));
+    TM4 lamH2 = izero_exact(lam_shift) ? tm_zero() : tm_scale(H2, lam_shift);
     TM4 ph2 = tm_mul(ph, ph, s0);
     TM4 ph3 = tm_mul(ph2, ph, s0);
     TM4 ph4 = tm_mul(ph2, ph2, s0);
@@ -1040,7 +1219,7 @@ static D ddiv(D a, D b) { return dmul(a, dinv(b)); }
 
 /* Exact MVT difference of (q, m11, V12, m22) between (bg_all, wt_iv) and (bg_pt, wt_pt) at shared rI! */
 static void puls_coeffs_diff(I rI, I wt_iv, I wt_pt, const I bg_hull[NBG], const I bg_diff[NBG],
-                             double lam_shift, I *dq, I *dm11, I *dv12, I *dm22) {
+                             I lam_shift, I *dq, I *dm11, I *dv12, I *dm22) {
     D r = dconst(rI), r2 = dsq(r), invr = dinv(r), invr2 = dsq(invr);
     D wt = dpt(ihull(wt_iv, wt_pt), isub(wt_iv, wt_pt));
     D wt2 = dsq(wt);
@@ -1049,7 +1228,7 @@ static void puls_coeffs_diff(I rI, I wt_iv, I wt_pt, const I bg_hull[NBG], const
     D A2 = dsq(A), phi2 = dsq(phi), phi4 = dsq(phi2), psi2 = dsq(psi);
     D A2C = dmul(A2, C), AC = dmul(A, C);
     D q = dmul(wt, H), q2 = dsq(q);
-    D lamH2 = (lam_shift == 0.0) ? dconst(ipt(0.0)) : dscale(dsq(H), lam_shift);
+    D lamH2 = izero_exact(lam_shift) ? dconst(ipt(0.0)) : dmul(dconst(lam_shift), dsq(H));
     D rphi = dmul(r, phi), rho = ddiv(psi, phi), rho2 = dsq(rho);
     D Am1 = dsub(A, dconst(ipt(1.0)));
 
@@ -1499,7 +1678,7 @@ static int bg_step_aff(I r, double h, I wt2_iv, Aff *bg, I y_box[NBG]) {
  * Uses order-6 Taylor fundamental matrix M5(h) for the 5x5 Plucker linear ODE! */
 static __attribute__((noinline)) int full_step_aff(I r, double h, I wt_iv, Aff *bg, Aff *plk,
                                                    I *symp_io, I *det_box_out, I *ddet_box_out,
-                                                   double sab_v12_scale, double lam_shift) {
+                                                   double sab_v12_scale, I lam_shift) {
     I hI = ipt(h), tI = iiv(0.0, h), rI = iadd(r, tI);
     double wt_m = imid(wt_iv);
     I wt_pt = ipt(wt_m), wt2_iv = isq(wt_iv);
@@ -1758,8 +1937,98 @@ typedef struct {
     double R_star;
 } TailCert;
 
+/* Tight MVT/FTC enclosure of rho(r) = psi(r)/phi(r) on [r_cur, r_cur + h] using the exact
+ * Riccati ODE rho' = -rho^2 - p*rho + q_bg (eliminates 1.6% exp(-k*h) wrapping in yb_psi/yb_phi!). */
+static I enclose_rho_step(I r_cur_I, double h, I wt2_iv, I rho_cur,
+                          I A_b, I C_b, I phi_b, I psi_b) {
+    I tI = iiv(0.0, h);
+    I rI = iadd(r_cur_I, tI);
+    I invr = iinv(rI);
+    I one = ipt(1.0);
+    I p_b = isub(iadd(iscale(invr, 2.0), imul(isub(A_b, one), invr)),
+                 imul(rI, imul(A_b, isq(phi_b))));
+    I q_b = ineg(imul(A_b, isub(imul(wt2_iv, C_b), one)));
+    I rho_st = idiv(psi_b, phi_b);
+    int it;
+    for (it = 0; it < 2; it++) {
+        I drho = iadd(isub(ineg(isq(rho_st)), imul(p_b, rho_st)), q_b);
+        I cand = iadd(rho_cur, imul(tI, drho));
+        double lo = dmax(ilo(rho_st), ilo(cand));
+        double hi = dmin(ihi(rho_st), ihi(cand));
+        if (lo <= hi) rho_st = iiv(lo, hi);
+        else rho_st = cand;
+    }
+    return rho_st;
+}
+
+static void eval_funnel_barriers(double klo_f, double khi_f, double c1_f,
+                                 double b_lo_f, double b_hi_f, I r_iv,
+                                 I *rlo_out, I *rhi_out) {
+    I u_iv = iinv(r_iv);
+    I u2_iv = isq(u_iv);
+    I lin = imul(ipt(c1_f), u_iv);
+    *rlo_out = iadd(ipt(-klo_f), iadd(lin, imul(ipt(b_lo_f), u2_iv)));
+    *rhi_out = iadd(ipt(-khi_f), iadd(lin, imul(ipt(b_hi_f), u2_iv)));
+}
+
+/* Verify that target_F's exterior funnel boundaries (rho_hi, rho_lo) are strict egress on
+ * [0, 1/R_check] for ANY trajectory satisfying source_tail's exterior bounds (M_adm, w0, delta_tail,
+ * phi_max on [R_src, inf)), and that -kappa(source) lies strictly inside (-klo_f, -khi_f). */
+static int verify_funnel_egress_with_tail(const TailCert *target_F, const TailCert *source_tail,
+                                          double R_check) {
+    int nu_sub = 32, j;
+    double u_grid[33];
+    I one_m_d = isub(ipt(1.0), ipt(source_tail->delta_tail));
+    I exp_d, w2_iv, one_m_2w2, M2, rphi2_box;
+    if (!(ilo(source_tail->kappa) > target_F->khi_f && ihi(source_tail->kappa) < target_F->klo_f)) return 0;
+    if (!ipos(one_m_d)) return 0;
+    if (!(R_check >= source_tail->R_star)) return 0;
+    exp_d = iiv(1.0, ihi(iinv(one_m_d)));
+    w2_iv = imul(isq(source_tail->w0), exp_d);
+    one_m_2w2 = isub(ipt(1.0), iscale(w2_iv, 2.0));
+    M2 = isq(source_tail->M_adm);
+    /* Since 2*kdec*R_src > 1, r*phi(r)^2 <= R_src * phi_max^2 for ALL r >= R_check >= R_src! */
+    rphi2_box = iiv(0.0, ihi(imul(ipt(source_tail->R_star), isq(ipt(source_tail->phi_max)))));
+
+    u_grid[0] = 0.0;
+    for (j = 1; j < nu_sub; j++) {
+        u_grid[j] = ilo(idiv(ipt((double)j), imul(ipt((double)nu_sub), ipt(R_check))));
+        if (u_grid[j] < u_grid[j - 1]) u_grid[j] = u_grid[j - 1];
+    }
+    u_grid[nu_sub] = ihi(iinv(ipt(R_check)));
+
+    for (j = 0; j < nu_sub; j++) {
+        I uI = iiv(u_grid[j], u_grid[j + 1]);
+        I u2 = isq(uI);
+        I Ainv_u = isub(ipt(1.0), imul(iscale(source_tail->M_adm, 2.0), uI));
+        I A_u;
+        int bar;
+        if (!ipos(Ainv_u)) return 0;
+        A_u = iinv(Ainv_u);
+        for (bar = 0; bar < 2; bar++) {
+            I kI = ipt(bar == 0 ? target_F->khi_f : target_F->klo_f);
+            I bI = ipt(bar == 0 ? target_F->b_hi_f : target_F->b_lo_f);
+            I c1I = ipt(target_F->c1_f);
+            I rho_b = iadd(ineg(kI), iadd(imul(c1I, uI), imul(bI, u2)));
+            I t0 = isub(isub(ipt(1.0), w2_iv), isq(kI));
+            I t1 = iadd(imul(iscale(kI, 2.0), iadd(c1I, ipt(1.0))),
+                        imul(iscale(source_tail->M_adm, 2.0), one_m_2w2));
+            I t2 = isub(isub(imul(iscale(kI, 2.0), bI), c1I), isq(c1I));
+            t2 = iadd(t2, imul(iscale(source_tail->M_adm, 2.0), imul(kI, A_u)));
+            t2 = iadd(t2, imul(iscale(M2, 4.0), imul(A_u, isub(one_m_2w2, imul(A_u, w2_iv)))));
+            t2 = isub(t2, imul(uI, iscale(iadd(imul(c1I, bI), imul(source_tail->M_adm, imul(c1I, A_u))), 2.0)));
+            t2 = isub(t2, imul(u2, iadd(isq(bI), imul(iscale(source_tail->M_adm, 2.0), imul(bI, A_u)))));
+            I lhs = iadd(t0, iadd(imul(uI, t1), iadd(imul(u2, t2), imul(rphi2_box, imul(A_u, rho_b)))));
+            if (bar == 0 && !ipos(lhs)) return 0;
+            if (bar == 1 && !ineg_s(lhs)) return 0;
+        }
+    }
+    return !g_bad;
+}
+
 /* Certify exterior background funnel on [R_star, inf) and compute M_adm, w0 bounds!
- * Also verifies shooting exit of wt_lo (rho > rho_hi or psi > 0) and wt_hi (rho < rho_lo or phi < 0). */
+ * Also verifies FIRST-EXIT shooting of wt_lo (rho > rho_hi, ruling out earlier rho <= rho_lo)
+ * and wt_hi (rho < rho_lo, ruling out earlier rho >= rho_hi). */
 static int certify_background_and_tail(I sigma0, double wt_lo_d, double wt_hi_d,
                                        double R_star, TailCert *tc, I bg_at_R[NBG]) {
     double r_start = 0.0625; /* 1/16 */
@@ -1806,8 +2075,10 @@ static int certify_background_and_tail(I sigma0, double wt_lo_d, double wt_hi_d,
         double c1_f = 0.0, b_lo_f = 0.0, b_hi_f = 0.0, klo_f = 0.0, khi_f = 0.0;
 
         for (pass = 0; pass < 3; pass++) {
-            /* exp(-delta_hi) >= 1 - delta_hi */
-            I exp_m_d = iiv(1.0 - delta_hi, 1.0);
+            /* exp(-delta_hi) >= 1 - delta_hi (computed via interval subtraction!) */
+            I one_m_d = isub(ipt(1.0), ipt(delta_hi));
+            if (!ipos(one_m_d)) return 0;
+            I exp_m_d = iiv(ilo(one_m_d), 1.0);
             c_inf_iv = imul(c_R, exp_m_d);
             w0_iv = imul(wt_iv, isqrt(c_inf_iv));
             if (!(ihi(w0_iv) < 0.99 && ilo(w0_iv) > 0.1)) return 0;
@@ -1836,15 +2107,17 @@ static int certify_background_and_tail(I sigma0, double wt_lo_d, double wt_hi_d,
                 b_hi_f = to_dyadic24(b_hi_f);
             }
 
-            /* Verify funnel upper bound <= -kdec < 0 on [0, 1/R_star] */
+            /* Verify funnel upper bound <= -kdec < 0 and |rho| <= rho_abs_max on [0, 1/R_star] using intervals */
             {
-                double umax = 1.0 / R_star;
-                double rhi_max = -khi_f + dmax(0.0, c1_f * umax) + dmax(0.0, b_hi_f) * umax * umax;
-                if (!(rhi_max < -0.25)) return 0;
-                kdec = -rhi_max;
+                I u_all = iiv(0.0, ihi(iinv(ipt(R_star))));
+                I u2_all = isq(u_all);
+                I rhi_all = iadd(ipt(-khi_f), iadd(imul(ipt(c1_f), u_all), imul(ipt(b_hi_f), u2_all)));
+                I rlo_all = iadd(ipt(-klo_f), iadd(imul(ipt(c1_f), u_all), imul(ipt(b_lo_f), u2_all)));
+                if (!(ihi(rhi_all) < -0.25)) return 0;
+                kdec = ilo(ineg(rhi_all));
                 if (!(ilo(imul(ipt(1.5), ipt(kdec))) > ihi(kap_iv) &&
                       ilo(imul(ipt(1.5), ipt(kdec))) > klo_f)) return 0;
-                rho_abs_max = klo_f + dabs(c1_f) * umax + dmax(dabs(b_lo_f), dabs(b_hi_f)) * umax * umax;
+                rho_abs_max = dmax(imag(rhi_all), imag(rlo_all));
             }
 
             /* Compute rigorous tail integrals using phi(r) <= phi_max * exp(-kdec*(r-R*))!
@@ -1880,52 +2153,38 @@ static int certify_background_and_tail(I sigma0, double wt_lo_d, double wt_hi_d,
         }
 
         /* 3. Verify strict exit of the rho-funnel AND nu' > 0 on ALL u in [0, 1/R_star]
-         *    using 32 subintervals! */
+         *    using 32 contiguous subintervals (and finite-resident-prefix conditions:
+         *    kdec*R* > 1, 2*kdec*R* > 3, and 2*M_min/R*^2 > R**phi_max^2)! */
         {
             int nu_sub = 32, j;
-            double umax = 1.0 / R_star;
-            I phi_box = iiv(0.0, phi_max);
-            I phi2_box = isq(phi_box);
-            I psi2_box = imul(isq(ipt(rho_abs_max)), phi2_box);
+            double u_grid[33];
+            I one_m_d = isub(ipt(1.0), ipt(delta_hi));
+            I exp_d;
+            if (!ipos(one_m_d)) return 0;
+            exp_d = iiv(1.0, ihi(iinv(one_m_d)));
+            if (!(ilo(imul(ipt(kdec), ipt(R_star))) > 1.0)) return 0;
+            if (!(ilo(imul(ipt(2.0), imul(ipt(kdec), ipt(R_star)))) > 3.0)) return 0;
+            if (!(ilo(idiv(iscale(M_iv, 2.0), isq(ipt(R_star)))) >
+                  ihi(imul(ipt(R_star), isq(ipt(phi_max)))))) return 0;
+
+            u_grid[0] = 0.0;
+            for (j = 1; j < nu_sub; j++) {
+                u_grid[j] = ilo(idiv(ipt((double)j), imul(ipt((double)nu_sub), ipt(R_star))));
+                if (u_grid[j] < u_grid[j - 1]) u_grid[j] = u_grid[j - 1];
+            }
+            u_grid[nu_sub] = ihi(iinv(ipt(R_star)));
+
             for (j = 0; j < nu_sub; j++) {
-                I uI = iiv(umax * j / nu_sub, umax * (j + 1) / nu_sub);
+                I uI = iiv(u_grid[j], u_grid[j + 1]);
                 /* e^{-lam} = 1 - 2 m u, A = 1 / (1 - 2 m u) */
                 I Ainv_u = isub(ipt(1.0), imul(iscale(M_iv, 2.0), uI));
                 if (!ipos(Ainv_u)) return 0;
                 I A_u = iinv(Ainv_u);
-                /* wt^2 e^{-nu} = w0^2 * e^{nu_inf - nu} = w0^2 * A * e^{nu_inf - (nu+lam)} */
-                I exp_d = iiv(1.0, 1.0 / (1.0 - delta_hi)); /* 1/(1-d) >= e^d for d < 0.01 */
-                I w2C_u = imul(isq(w0_iv), imul(A_u, exp_d));
-                /* Verify nu' > 0 (except at u=0 where nu'=0):
-                 * nu'/r = A * (2 m u^3 + (w2C - 1) phi^2 + psi^2/A)
-                 * At r >= R*, nu' = (A - 1)/r + r A((w2C - 1) phi^2 + psi^2/A)
-                 *       = 2 m A u^2 + A/u * ((w2C - 1) phi^2 + psi^2/A).
-                 * Since r * phi(r)^2 <= R* phi_max^2 * (r/R*) e^{-2 kdec (r-R*)} <= R* phi_max^2:
-                 * Sufficient for nu' > 0: 2 m_lo / R*^2 > R* * phi_max^2 (checked once!).
-                 * Here compute (nu'-lam')/2 = (A - 1)*u - r*A*phi^2 = 2 m A u^2 - (r phi^2)*A.
-                 * Note r * phi(r)^2 <= R* * phi_max^2 for all r >= R* (since 2 kdec R* > 1)! */
-                /* Exact algebraic factorization of lhs = -rho^2 - p_u*rho + q_u - d(rho)/dr
-                 * for rho(u) = -k + c1*u + b*u^2 to eliminate O(1) and O(u) interval cancellation!
-                 * Identities:
-                 *   q_u   = A - w2*A^2 = (1 - w2) + 2 M u (1 - 2 w2) + 4 M^2 u^2 A (1 - 2 w2 - A w2)
-                 *           [check: A = 1 + 2 M u A = 1 + 2 M u + 4 M^2 u^2 A, so
-                 *            A(1 - w2 A) = (1 - w2) + 2 M u (1 - 2 w2) + 4 M^2 u^2 A (1 - 2 w2 - A w2)!]
-                 *   -rho^2 = -k^2 + 2 k c1 u + u^2 (2 k b - c1^2 - 2 c1 b u - b^2 u^2)
-                 *   -p_u*rho = 2 k u + u^2 (-2 c1 + 2 M k A - (2 b + 2 M c1 A) u - 2 M b A u^2) + (r phi^2) A rho
-                 *   -d(rho)/dr = u^2 (c1 + 2 b u)
-                 * Sum = [(1 - w2) - k^2]
-                 *       + u * [2 k (c1 + 1) + 2 M (1 - 2 w2)]
-                 *       + u^2 * [2 k b - c1 - c1^2 + 2 M k A + 4 M^2 A (1 - 2 w2 - A w2)
-                 *                - (2 c1 b + 2 M c1 A) u - (b^2 + 2 M b A) u^2]
-                 *       + (r phi^2) A rho.
-                 * Note: 2 b u^3 from -d(rho)/dr cancels -2 b u^3 from -p_u*rho! */
                 I w2_iv = imul(isq(w0_iv), exp_d);
                 I one_m_2w2 = isub(ipt(1.0), iscale(w2_iv, 2.0));
                 I M2 = isq(M_iv);
                 I u2 = isq(uI);
-                I rphi2_box = iiv(0.0, R_star * phi_max * phi_max);
-                if (j == 0 && !(2.0 * kdec * R_star > 1.0)) return 0;
-                if (j == 0 && !(2.0 * ilo(M_iv) / (R_star * R_star) > R_star * phi_max * phi_max)) return 0;
+                I rphi2_box = iiv(0.0, ihi(imul(ipt(R_star), isq(ipt(phi_max)))));
 
                 int bar;
                 for (bar = 0; bar < 2; bar++) {
@@ -1945,18 +2204,13 @@ static int certify_background_and_tail(I sigma0, double wt_lo_d, double wt_hi_d,
                     if (bar == 0 && !ipos(lhs)) return 0;
                     if (bar == 1 && !ineg_s(lhs)) return 0;
                 }
-                (void)psi2_box; (void)w2C_u;
             }
         }
 
-        /* 4. Rigorous shooting verification at endpoints wt_lo and wt_hi!
-         *    At wt_lo: must exit ABOVE funnel (psi > 0 before R*, or rho(R*) > rho_hi(R*)).
-         *    At wt_hi: must exit BELOW funnel (phi < 0 before R*, or rho(R*) < rho_lo(R*)).
-         *    We integrate slightly past R* (up to R* + 8.0) so even ultra-tight brackets exit! */
+        /* 4. Rigorous FIRST-EXIT shooting verification at endpoints wt_lo and wt_hi!
+         *    Requires phi > 0 on [0, R*], classifies FIRST exit from F on [R*, r_max_ext],
+         *    and rules out any earlier opposite-side exit over every step enclosure [r_cur, r_next]! */
         {
-            double uR = 1.0 / R_star;
-            double rhi_R = -khi_f + c1_f * uR + b_hi_f * uR * uR;
-            double rlo_R = -klo_f + c1_f * uR + b_lo_f * uR * uR;
             double r_max_ext = R_star + 45.0;
             int side;
             for (side = 0; side < 2; side++) {
@@ -1968,32 +2222,58 @@ static int certify_background_and_tail(I sigma0, double wt_lo_d, double wt_hi_d,
                 int exited = 0;
                 if (!certify_bg_origin(r0, sigma0, ws, &o2, ys)) return 0;
                 aff_from_box(&bg_s, NBG, ys);
-                for (r_cur = r_start; r_cur < r_max_ext; ) {
+                /* Phase A: integrate strictly to R_star, certifying phi > 0 on every step */
+                for (r_cur = r_start; r_cur < R_star - 1e-12; ) {
                     double h = step_size_at(r_cur);
-                    if (!bg_step_aff(ipt(r_cur), h, ws2, &bg_s, yb)) break;
-                    aff_to_box(&bg_s, ys);
+                    if (r_cur + h > R_star) h = R_star - r_cur;
+                    if (!bg_step_aff(ipt(r_cur), h, ws2, &bg_s, yb)) return 0;
+                    if (!ipos(yb[3])) return 0;
                     r_cur += h;
+                }
+                aff_to_box(&bg_s, ys);
+                if (!ipos(ys[3])) return 0;
+                /* Check immediate first exit at r = R_star */
+                {
+                    I rlo_R, rhi_R, rho_R = idiv(ys[4], ys[3]);
+                    eval_funnel_barriers(klo_f, khi_f, c1_f, b_lo_f, b_hi_f, ipt(R_star), &rlo_R, &rhi_R);
                     if (side == 0) {
-                        /* wt_lo: check psi > 0 (turned up!) or (r >= R* and rho > rho_hi(r)) */
-                        if (ipos(ys[4])) { exited = 1; break; }
-                        if (r_cur >= R_star && ipos(ys[3])) {
-                            double u = 1.0 / r_cur;
-                            double rh = -khi_f + c1_f * u + b_hi_f * u * u;
-                            I rho_s = idiv(ys[4], ys[3]);
-                            if (ilo(rho_s) > rh) { exited = 1; break; }
-                        }
+                        if (ilo(rho_R) > ihi(rhi_R)) exited = 1;
+                        else if (!(ilo(rho_R) > ihi(rlo_R))) return 0;
                     } else {
-                        /* wt_hi: check phi < 0 (crossed zero!) or (r >= R* and rho < rho_lo(r)) */
-                        if (ineg_s(ys[3])) { exited = 1; break; }
-                        if (r_cur >= R_star && ipos(ys[3])) {
-                            double u = 1.0 / r_cur;
-                            double rl = -klo_f + c1_f * u + b_lo_f * u * u;
-                            I rho_s = idiv(ys[4], ys[3]);
-                            if (ihi(rho_s) < rl) { exited = 1; break; }
-                        }
+                        if (ihi(rho_R) < ilo(rlo_R)) exited = 1;
+                        else if (!(ihi(rho_R) < ilo(rhi_R))) return 0;
                     }
                 }
-                (void)rhi_R; (void)rlo_R;
+                /* Phase B: step outward past R_star until FIRST exit, ruling out opposite exit on every step */
+                {
+                    I rho_prev = idiv(ys[4], ys[3]);
+                    for (r_cur = R_star; !exited && r_cur < r_max_ext; ) {
+                        double h = step_size_at(r_cur);
+                        double r_next = r_cur + h;
+                        I rlo_st, rhi_st, rlo_en, rhi_en, rho_st, rho_en;
+                        if (!bg_step_aff(ipt(r_cur), h, ws2, &bg_s, yb)) break;
+                        if (!ipos(yb[3])) break;
+                        rho_st = enclose_rho_step(ipt(r_cur), h, ws2, rho_prev, yb[0], yb[1], yb[3], yb[4]);
+                        eval_funnel_barriers(klo_f, khi_f, c1_f, b_lo_f, b_hi_f, iiv(r_cur, r_next), &rlo_st, &rhi_st);
+                        /* Rule out opposite earlier exit on the ENTIRE step [r_cur, r_next]! */
+                        if (side == 0) {
+                            if (!(ilo(rho_st) > ihi(rlo_st))) break;
+                        } else {
+                            if (!(ihi(rho_st) < ilo(rhi_st))) break;
+                        }
+                        aff_to_box(&bg_s, ys);
+                        if (!ipos(ys[3])) break;
+                        rho_en = idiv(ys[4], ys[3]);
+                        eval_funnel_barriers(klo_f, khi_f, c1_f, b_lo_f, b_hi_f, ipt(r_next), &rlo_en, &rhi_en);
+                        if (side == 0) {
+                            if (ilo(rho_en) > ihi(rhi_en)) { exited = 1; break; }
+                        } else {
+                            if (ihi(rho_en) < ilo(rlo_en)) { exited = 1; break; }
+                        }
+                        rho_prev = rho_en;
+                        r_cur = r_next;
+                    }
+                }
                 if (!exited) return 0;
             }
         }
@@ -2135,27 +2415,36 @@ static __attribute__((noinline)) void build_riccati_witness(double w0, double M,
  * for ALL u = 1/r in [0, 1/R_star] using ONLY certified exterior funnel bounds! */
 static int certify_riccati_tail(const TailCert *tc, const double K0[3],
                                 const double K1[3], const double K2[3],
-                                double lam_shift, double *min_eig_out) {
+                                I lam_shift, double *min_eig_out) {
     int nsub = 512, j;
-    double umax = 1.0 / tc->R_star;
+    double u_grid[513];
     double min_eig = 1e100;
     double phi_max = tc->phi_max;
     double kdec = tc->kdec;
     double R_star = tc->R_star;
     I phi_box = iiv(0.0, phi_max);
     I phi2_box = isq(phi_box);
+    I one_m_d = isub(ipt(1.0), ipt(tc->delta_tail));
     /* Bounds on r^k * phi^m on [R*, inf):
      *   r*phi(r)   <= R* * phi_max  (since kdec*R* > 1)
      *   r^2*phi^2  <= R*^2 * phi_max^2  (since kdec*R* > 1)
      *   r^2*phi^4  <= R*^2 * phi_max^4  (since 2*kdec*R* > 1) */
-    if (!(kdec * R_star > 1.0)) return 0;
-    I rphi_box  = iiv(0.0, R_star * phi_max);
-    I r2p2_box  = iiv(0.0, R_star * R_star * phi_max * phi_max);
-    I r2p4_box  = iiv(0.0, R_star * R_star * phi_max * phi_max * phi_max * phi_max);
-    I exp_d = iiv(1.0, 1.0 / (1.0 - tc->delta_tail));
+    if (!(ilo(imul(ipt(kdec), ipt(R_star))) > 1.0)) return 0;
+    if (!ipos(one_m_d)) return 0;
+    I rphi_box  = iiv(0.0, ihi(imul(ipt(R_star), ipt(phi_max))));
+    I r2p2_box  = isq(rphi_box);
+    I r2p4_box  = imul(r2p2_box, phi2_box);
+    I exp_d = iiv(1.0, ihi(iinv(one_m_d)));
+
+    u_grid[0] = 0.0;
+    for (j = 1; j < nsub; j++) {
+        u_grid[j] = ilo(idiv(ipt((double)j), imul(ipt((double)nsub), ipt(R_star))));
+        if (u_grid[j] < u_grid[j - 1]) u_grid[j] = u_grid[j - 1];
+    }
+    u_grid[nsub] = ihi(iinv(ipt(R_star)));
 
     for (j = 0; j < nsub; j++) {
-        I uI = iiv(umax * j / nsub, umax * (j + 1) / nsub);
+        I uI = iiv(u_grid[j], u_grid[j + 1]);
         I u2 = isq(uI), u3 = imul(u2, uI);
         I Ainv = isub(ipt(1.0), imul(iscale(tc->M_adm, 2.0), uI));
         if (!ipos(Ainv)) return 0;
@@ -2167,7 +2456,7 @@ static int certify_riccati_tail(const TailCert *tc, const double K0[3],
         I q = imul(tc->w0, imul(A, isqrt(exp_d))); /* wt H = w0 sqrt(A * A e^d) = w0 A sqrt(e^d) */
         I q2 = isq(q);
         /* H^2 = A * C = c_inf * A^2 * e^{nu_inf - (nu + lam)} */
-        I lamH2 = (lam_shift == 0.0) ? ipt(0.0) : iscale(imul(tc->c_inf, imul(A2, exp_d)), lam_shift);
+        I lamH2 = izero_exact(lam_shift) ? ipt(0.0) : imul(lam_shift, imul(tc->c_inf, imul(A2, exp_d)));
 
         /* Certified rho(r) in [rho_lo(u), rho_hi(u)] on this u-subinterval! */
         I rlo = iadd(ipt(-tc->klo_f), iadd(imul(ipt(tc->c1_f), uI), imul(ipt(tc->b_lo_f), u2)));
@@ -2272,7 +2561,7 @@ typedef struct {
 
 static int certify_star_modes_sh(I sigma0, double wt_lo, double wt_hi, double R_star,
                                  int expected_modes, int sab_drop_k12, double sab_v12_scale,
-                                 double lam_shift, ModeCert *mc) {
+                                 I lam_shift, ModeCert *mc) {
     double r_start = 0.0625;
     I r0 = ipt(r_start);
     I wt_iv = iiv(wt_lo, wt_hi);
@@ -2357,7 +2646,7 @@ static int certify_star_modes_sh(I sigma0, double wt_lo, double wt_hi, double R_
     {
         double K0[3], K1[3], K2[3];
         build_riccati_witness(imid(mc->tc.w0), imid(mc->tc.M_adm),
-                              lam_shift * imid(mc->tc.c_inf), K0, K1, K2);
+                              imid(lam_shift) * imid(mc->tc.c_inf), K0, K1, K2);
         if (sab_drop_k12) {
             K1[0] = K1[1] = K1[2] = 0.0;
             K2[0] = K2[1] = K2[2] = 0.0;
@@ -2433,7 +2722,7 @@ static int certify_star_modes(I sigma0, double wt_lo, double wt_hi, double R_sta
                               int expected_modes, int sab_drop_k12, double sab_v12_scale,
                               ModeCert *mc) {
     return certify_star_modes_sh(sigma0, wt_lo, wt_hi, R_star,
-                                 expected_modes, sab_drop_k12, sab_v12_scale, 0.0, mc);
+                                 expected_modes, sab_drop_k12, sab_v12_scale, ipt(0.0), mc);
 }
 
 /* ==================== Section 2: Certified Kaup Turning Point (Jet2) ==================== */
@@ -3017,6 +3306,7 @@ static int certify_j2_origin(I r0, I sigma0, I wt, double s_ref, J2 y_end[4]) {
                        j2_isubset(ps_n.c[k], ps.c[k]);
         }
         if (ok) {
+            if (!ipos(jtm_eval(ph_n, iiv(0.0, ihi(s0))).v)) return 0;
             y_end[0] = jtm_eval(A_n, s0);
             y_end[1] = jtm_eval(C_n, s0);
             y_end[2] = jtm_eval(ph_n, s0);
@@ -3063,7 +3353,8 @@ static int j2_isubset_strict_slots(J2 a, J2 b, int full_j2) {
 }
 
 /* Shared rigorous 1st & 2nd derivative Maximum-Principle Trap on [R*, inf)!
- * Uses exact Wronskian elimination Delta1, Delta2 and Aff4 growing-mode cancellation on slot[1..5]. */
+ * All denominators, lower barriers, and Gronwall factors are computed strictly via
+ * directed-rounding interval arithmetic I (zero scalar upward-rounded reciprocals!). */
 static __attribute__((noinline)) int certify_tail_derivs(const TailCert *tc, I wt_iv, double s_ref,
                                                          double R_star, I C_at_R,
                                                          const J2 y[4], const Aff slot[6],
@@ -3072,36 +3363,48 @@ static __attribute__((noinline)) int certify_tail_derivs(const TailCert *tc, I w
     J2 mJ = jscale(jsub(jpt(ipt(1.0)), jinv(y[0])), ipt(0.5 * R_star));
     J2 C = y[1], phi = y[2], psi = y[3];
 
-    double A_max_d = 1.0 / (1.0 - 2.0 * ihi(tc->M_adm) / R_star);
-    double exp_d_hi = 1.0 / (1.0 - tc->delta_tail);
-    double q_min = 1.0 - ihi(isq(tc->w0)) * A_max_d * exp_d_hi;
-    double q_max = A_max_d;
-    double kdec = tc->kdec;
-    double alpha = 0.5 * kdec;
-    double phi_max = tc->phi_max;
-    double rho_max = tc->klo_f + dabs(tc->c1_f) / R_star
-                     + dmax(dabs(tc->b_lo_f), dabs(tc->b_hi_f)) / (R_star * R_star);
-    double psi_max = rho_max * phi_max;
-    double C_max_d = ihi(C_at_R);
-    double wt_hi_d = ihi(wt_iv);
+    I R_I = ipt(R_star), R2_I = isq(R_I), uR_I = iinv(R_I), uR2_I = isq(uR_I);
+    I A_den = isub(ipt(1.0), idiv(iscale(tc->M_adm, 2.0), R_I));
+    I exp_den = isub(ipt(1.0), ipt(tc->delta_tail));
+    if (!ipos(A_den) || !ipos(exp_den)) return 0;
+    I A_max_iv = iinv(A_den);
+    I exp_d_iv = iinv(exp_den);
+    I q_min_iv = isub(ipt(1.0), imul(isq(tc->w0), imul(A_max_iv, exp_d_iv)));
+    I A_max_I = ipt(ihi(A_max_iv));
+    I exp_d_I = ipt(ihi(exp_d_iv));
+    I q_max_I = A_max_I;
+    I kdec_I = ipt(tc->kdec);
+    I alpha_I = iscale(kdec_I, 0.5);
+    I phi_max_I = ipt(tc->phi_max);
+    I rho_max_I = ipt(ihi(iadd(ipt(tc->klo_f),
+                               iadd(imul(ipt(dabs(tc->c1_f)), uR_I),
+                                    imul(ipt(dmax(dabs(tc->b_lo_f), dabs(tc->b_hi_f))), uR2_I)))));
+    I psi_max_I = ipt(ihi(imul(rho_max_I, phi_max_I)));
+    I C_max_I = ipt(ihi(C_at_R));
+    I wt_hi_I = ipt(ihi(wt_iv));
+    I denom_q = isub(q_min_iv, isq(alpha_I));
 
-    if (!(q_min > alpha * alpha + 0.05)) return 0;
-    if (!(ilo(imul(ipt(1.5), ipt(kdec))) > ihi(tc->kappa) &&
-          ilo(imul(ipt(1.5), ipt(kdec))) > tc->klo_f)) return 0;
+    if (!(ilo(denom_q) > 0.05)) return 0;
+    if (!(ilo(imul(ipt(1.5), kdec_I)) > ihi(tc->kappa) &&
+          ilo(imul(ipt(1.5), kdec_I)) > tc->klo_f)) return 0;
 
     /* 1st-derivative Maximum-Principle Trap on [R*, inf) for s1 = d(wt_*)/dsigma - s_ref */
+    I Bs1_I = ipt(2.0), B_m1_I = ipt(2.0), B_nu1_I = ipt(10.0);
     double Bs1 = 2.0, B_m1 = 2.0, B_nu1 = 10.0;
     double M1 = 0.5, M1p = 2.0;
-    double A1_max = 2.0 * A_max_d * A_max_d * B_m1 / R_star;
-    double p1_max = A1_max / R_star + R_star * A1_max * phi_max * phi_max
-                    + 2.0 * R_star * A_max_d * phi_max * M1;
-    double q1_max = A1_max + A_max_d * (2.0 * wt_hi_d * Bs1 * C_max_d
-                                        + wt_hi_d * wt_hi_d * B_nu1 * C_max_d);
-    double G1 = p1_max * psi_max + q1_max * phi_max;
-    double C1 = G1 / (q_min - alpha * alpha);
+    I M1_I = ipt(M1);
+    I A1_max_I = ipt(ihi(idiv(iscale(imul(isq(A_max_I), B_m1_I), 2.0), R_I)));
+    I p1_max_I = ipt(ihi(iadd(idiv(A1_max_I, R_I),
+                              iadd(imul(R_I, imul(A1_max_I, isq(phi_max_I))),
+                                   iscale(imul(R_I, imul(A_max_I, imul(phi_max_I, M1_I))), 2.0)))));
+    I q1_max_I = ipt(ihi(iadd(A1_max_I,
+                              imul(A_max_I, iadd(iscale(imul(wt_hi_I, imul(Bs1_I, C_max_I)), 2.0),
+                                                 imul(isq(wt_hi_I), imul(B_nu1_I, C_max_I)))))));
+    I G1_I = ipt(ihi(iadd(imul(p1_max_I, psi_max_I), imul(q1_max_I, phi_max_I))));
+    double C1 = ihi(idiv(G1_I, denom_q));
 
-    I W1_s = iadd(psi.s, iscale(phi.s, alpha));
-    I W1_w = iadd(psi.w, iscale(phi.w, alpha));
+    I W1_s = iadd(psi.s, imul(alpha_I, phi.s));
+    I W1_w = iadd(psi.w, imul(alpha_I, phi.w));
     if (!ineg_s(phi.w) || !ineg_s(W1_w)) return 0;
 
     I s1_a = idiv(isub(phi.s, ipt(C1)), ineg(phi.w));
@@ -3109,8 +3412,8 @@ static __attribute__((noinline)) int certify_tail_derivs(const TailCert *tc, I w
     I s1_c = idiv(iadd(phi.s, ipt(C1)), ineg(phi.w));
     double s1_lo = dmin(ilo(s1_a), ilo(s1_b));
     double s1_hi = dmax(ihi(s1_c), ihi(s1_b));
-    if (!(s1_lo <= s1_hi && dabs(s1_lo + s_ref) < Bs1 && dabs(s1_hi + s_ref) < Bs1)) return 0;
     I s1_iv = iiv(s1_lo, s1_hi);
+    if (!(s1_lo <= s1_hi && imag(iadd(s1_iv, ipt(s_ref))) < Bs1)) return 0;
 
     /* Exact Wronskian elimination: phi_dot(R*) = Delta1 + (phi.w / W1_w) * W1(R*) with phi.w/W1_w > 0,
      * so by Maximum Principle Claim 1, |phi_dot(R*)| <= max(C1, |Delta1|) ! */
@@ -3118,22 +3421,34 @@ static __attribute__((noinline)) int certify_tail_derivs(const TailCert *tc, I w
     I Delta1 = idiv(aff4_dot(&slot[1], c_wr), W1_w);
     double phi1_R = dmin(imag(iadd(phi.s, imul(s1_iv, phi.w))), imag(Delta1));
     double M1_new = dmax(phi1_R, C1);
-    double J_int = 1.0/alpha + 2.0/(alpha*alpha*R_star) + 2.0/(alpha*alpha*alpha*R_star*R_star);
-    double M1p_new = exp_d_hi * (q_max * M1_new + G1) * J_int;
+    I M1_new_I = ipt(M1_new);
+    I alpha2_I = isq(alpha_I), alpha3_I = imul(alpha2_I, alpha_I);
+    I J_int_I = ipt(ihi(iadd(iinv(alpha_I),
+                             iadd(idiv(ipt(2.0), imul(alpha2_I, R_I)),
+                                  idiv(ipt(2.0), imul(alpha3_I, R2_I))))));
+    double M1p_new = ihi(imul(exp_d_I, imul(iadd(imul(q_max_I, M1_new_I), G1_I), J_int_I)));
+    I M1p_new_I = ipt(M1p_new);
     if (!(M1_new <= M1 && M1p_new <= M1p)) return 0;
 
-    double beta = kdec + alpha;
-    double I2b = R_star*R_star/beta + 2.0*R_star/(beta*beta) + 2.0/(beta*beta*beta);
-    double I1b = R_star/beta + 1.0/(beta*beta);
-    double c_m1 = 0.5 * ((2.0*wt_hi_d*Bs1*C_max_d + wt_hi_d*wt_hi_d*B_nu1*C_max_d)*phi_max*phi_max
-                         + 2.0*(wt_hi_d*wt_hi_d*C_max_d + 1.0)*phi_max*M1_new
-                         + 2.0*psi_max*M1p_new + A1_max*psi_max*psi_max);
-    double c_nu1 = 2.0 * (A1_max*wt_hi_d*wt_hi_d*C_max_d*phi_max*phi_max
-                          + A_max_d*(2.0*wt_hi_d*Bs1*C_max_d + wt_hi_d*wt_hi_d*B_nu1*C_max_d)*phi_max*phi_max
-                          + 2.0*A_max_d*wt_hi_d*wt_hi_d*C_max_d*phi_max*M1_new
-                          + 2.0*psi_max*M1p_new);
-    double dm1_tail  = c_m1 * I2b;
-    double dnu1_tail = c_nu1 * I1b;
+    I beta_I = iadd(kdec_I, alpha_I);
+    I beta2_I = isq(beta_I), beta3_I = imul(beta2_I, beta_I);
+    I I2b_I = ipt(ihi(iadd(idiv(R2_I, beta_I),
+                           iadd(idiv(iscale(R_I, 2.0), beta2_I), idiv(ipt(2.0), beta3_I)))));
+    I I1b_I = ipt(ihi(iadd(idiv(R_I, beta_I), iinv(beta2_I))));
+    I w2C_hi_I = imul(isq(wt_hi_I), C_max_I);
+    I phi2_max_I = isq(phi_max_I), psi2_max_I = isq(psi_max_I);
+    I c_m1_I = iscale(iadd(imul(iadd(iscale(imul(wt_hi_I, imul(Bs1_I, C_max_I)), 2.0),
+                                     imul(w2C_hi_I, B_nu1_I)), phi2_max_I),
+                           iadd(iscale(imul(iadd(w2C_hi_I, ipt(1.0)), imul(phi_max_I, M1_new_I)), 2.0),
+                                iadd(iscale(imul(psi_max_I, M1p_new_I), 2.0),
+                                     imul(A1_max_I, psi2_max_I)))), 0.5);
+    I c_nu1_I = iscale(iadd(imul(A1_max_I, imul(w2C_hi_I, phi2_max_I)),
+                            iadd(imul(A_max_I, imul(iadd(iscale(imul(wt_hi_I, imul(Bs1_I, C_max_I)), 2.0),
+                                                         imul(w2C_hi_I, B_nu1_I)), phi2_max_I)),
+                                 iadd(iscale(imul(A_max_I, imul(w2C_hi_I, imul(phi_max_I, M1_new_I))), 2.0),
+                                      iscale(imul(psi_max_I, M1p_new_I), 2.0)))), 2.0);
+    double dm1_tail  = ihi(imul(c_m1_I, I2b_I));
+    double dnu1_tail = ihi(imul(c_nu1_I, I1b_I));
 
     /* Growing-mode-canceled 1st mass derivative m1_R = (R_star / (2 A^2)) * ((A_s - km phi_s) + km phi_dot) */
     I km = idiv(y[0].w, phi.w);
@@ -3144,17 +3459,15 @@ static __attribute__((noinline)) int certify_tail_derivs(const TailCert *tc, I w
     I m1_R_dir = iadd(mJ.s, imul(s1_iv, mJ.w));
     I m1_R = (iwid(m1_R_aff) < iwid(m1_R_dir)) ? m1_R_aff : m1_R_dir;
     I nu1_R = ineg(idiv(iadd(C.s, imul(s1_iv, C.w)), C.v));
-    double lam1_max = 2.0 * A_max_d * (imag(m1_R) + dm1_tail) / R_star;
-    if (!(imag(m1_R) + dm1_tail <= B_m1)) return 0;
-    if (!(imag(nu1_R) + dnu1_tail + 2.0 * lam1_max <= B_nu1)) return 0;
+    I m1_tot_I = iadd(ipt(imag(m1_R)), ipt(dm1_tail));
+    I lam1_max_I = idiv(iscale(imul(A_max_I, m1_tot_I), 2.0), R_I);
+    if (!(ihi(m1_tot_I) <= B_m1)) return 0;
+    if (!(ihi(iadd(iadd(ipt(imag(nu1_R)), ipt(dnu1_tail)), iscale(lam1_max_I, 2.0))) <= B_nu1)) return 0;
 
     *Mp_out = iadd(m1_R, isym(dm1_tail));
     if (M_out) *M_out = tc->M_adm;
 
-    /* Certified derivative of physical frequency w0 = wt * sqrt(C_inf) = wt * exp(-nu_inf / 2):
-     *   nu_inf' = (nu + lam)'(R*) + d/dsigma(nu_inf - nu(R*) - lam(R*))
-     *           = (-C1_R / C(R*) + A1_R / A(R*)) +/- dnu1_tail,
-     *   w0' = w0 * ( (s_ref + s1) / wt - 0.5 * nu_inf' ). */
+    /* Certified derivative of physical frequency w0 = wt * sqrt(C_inf) = wt * exp(-nu_inf / 2) */
     if (w0p_out) {
         I lam1_R = idiv(dA1, y[0].v);
         I nu_inf_p = iadd(iadd(nu1_R, lam1_R), isym(dnu1_tail));
@@ -3162,54 +3475,48 @@ static __attribute__((noinline)) int certify_tail_derivs(const TailCert *tc, I w
         *w0p_out = imul(tc->w0, isub(idiv(wt1_iv, wt_iv), iscale(nu_inf_p, 0.5)));
     }
 
-    /* Certified first-critical-point non-decay inequality for phi_w = d(phi)/d(wt) at fixed sigma:
-     * If g(r) = -phi_w(r) satisfies g(R*) > 0, g'(R*) = -psi_w(R*) > 0, and has a first critical
-     * point r0 > R* with g'(r0) = 0, g''(r0) <= 0, then 0 < g(R*) <= g(r) <= g(r0) = M0 on [R*, r0]
-     * and int_{R*}^{r0} |psi_w| dr = g(r0) - g(R*) <= M0. Gronwall on X(r) = |m_w(r)| + |z_w(r)|
-     * (z_w = nu_w + lam_w) yields q_min * M0 <= |F_w(r0)| <= eta0 + eta1 * M0. If eta1 < q_min and
-     * eta0 / (q_min - eta1) < lo(-phi_w(R*)), no such r0 exists, so -phi_w(r) >= -phi_w(R*) > 0
-     * for ALL r >= R*, proving phi_w does NOT decay to 0 as r -> inf! */
+    /* Certified first-critical-point non-decay inequality for phi_w = d(phi)/d(wt) at fixed sigma
+     * (all denominators and Gronwall factors computed via interval arithmetic I!) */
     if (nondecay_out) {
         int nd_ok = 0;
-        if (ineg_s(phi.w) && ineg_s(psi.w) && (kdec * R_star > 2.0)) {
+        if (ineg_s(phi.w) && ineg_s(psi.w) && (ilo(imul(kdec_I, R_I)) > 2.0)) {
             double gR_lo = ilo(ineg(phi.w));
-            double mw_R = imag(mJ.w);
-            double lamw_R = imag(idiv(y[0].w, y[0].v));
-            double nuw_R = imag(idiv(C.w, C.v));
-            double XR = mw_R + nuw_R + lamw_R;
-            double k2 = 2.0 * kdec;
-            double I2_2k = R_star*R_star/k2 + 2.0*R_star/(k2*k2) + 2.0/(k2*k2*k2);
-            double I1_2k = R_star/k2 + 1.0/(k2*k2);
-            double I2_k  = R_star*R_star/kdec + 2.0*R_star/(kdec*kdec) + 2.0/(kdec*kdec*kdec);
-            double I1_k  = R_star/kdec + 1.0/(kdec*kdec);
-            double c_Aw = 2.0 * A_max_d * A_max_d / R_star;
-            double c_nuw = 1.0 + 2.0 * A_max_d / R_star;
-            double w2C_hi = wt_hi_d * wt_hi_d * C_max_d;
-            /* |m_w'| + |z_w'| <= gamma_hom*X + gamma_0 + gamma_1*M0 + gamma_2*|psi_w| */
-            double eps1 = (0.5 * w2C_hi * c_nuw * phi_max * phi_max + (psi_max * psi_max) / R_star) * I2_2k
-                          + 2.0 * (c_Aw * w2C_hi + A_max_d * w2C_hi * c_nuw) * phi_max * phi_max * I1_2k;
-            double c0   = (wt_hi_d * C_max_d * phi_max * phi_max) * I2_2k
-                          + (4.0 * A_max_d * wt_hi_d * C_max_d * phi_max * phi_max) * I1_2k;
-            double eps2 = ((w2C_hi + 1.0) * phi_max) * I2_k
-                          + (4.0 * A_max_d * w2C_hi * phi_max) * I1_k;
-            double eps3 = (R_star * R_star + 4.0 * R_star) * psi_max;
-            if (eps1 < 0.5) {
-                double gron = 1.0 / (1.0 - eps1);
-                double X0 = gron * (XR + c0);
-                double X1 = gron * (eps2 + eps3);
-                double Aw0 = c_Aw * X0, Aw1 = c_Aw * X1;
-                double nuw0 = c_nuw * X0, nuw1 = c_nuw * X1;
-                /* |F_w(r0)| <= |p_w|*psi_max + |q_w|*phi_max <= eta0 + eta1*M0 */
-                double pw0 = Aw0 / R_star + R_star * Aw0 * phi_max * phi_max;
-                double pw1 = Aw1 / R_star + R_star * Aw1 * phi_max * phi_max + 2.0 * R_star * A_max_d * phi_max;
-                double qw0 = Aw0 + A_max_d * (2.0 * wt_hi_d * C_max_d + w2C_hi * nuw0);
-                double qw1 = Aw1 + A_max_d * w2C_hi * nuw1;
-                double eta0 = pw0 * psi_max + qw0 * phi_max;
-                double eta1 = pw1 * psi_max + qw1 * phi_max;
-                /* Use certified lower bound on (q_min - eta1) under RC=+inf:
-                 * -((-q_min) + eta1) <= q_min - eta1! */
-                double q_minus_e1_lo = -((-q_min) + eta1);
-                if (q_minus_e1_lo > 0.0 && (eta0 / q_minus_e1_lo) < gR_lo) {
+            I mw_R = ipt(imag(mJ.w));
+            I lamw_R = ipt(imag(idiv(y[0].w, y[0].v)));
+            I nuw_R = ipt(imag(idiv(C.w, C.v)));
+            I XR = iadd(mw_R, iadd(nuw_R, lamw_R));
+            I k2_I = iscale(kdec_I, 2.0), k2_2 = isq(k2_I), k2_3 = imul(k2_2, k2_I);
+            I k1_2 = isq(kdec_I), k1_3 = imul(k1_2, kdec_I);
+            I I2_2k = iadd(idiv(R2_I, k2_I), iadd(idiv(iscale(R_I, 2.0), k2_2), idiv(ipt(2.0), k2_3)));
+            I I1_2k = iadd(idiv(R_I, k2_I), iinv(k2_2));
+            I I2_k  = iadd(idiv(R2_I, kdec_I), iadd(idiv(iscale(R_I, 2.0), k1_2), idiv(ipt(2.0), k1_3)));
+            I I1_k  = iadd(idiv(R_I, kdec_I), iinv(k1_2));
+            I c_Aw  = idiv(iscale(isq(A_max_I), 2.0), R_I);
+            I c_nuw = iadd(ipt(1.0), idiv(iscale(A_max_I, 2.0), R_I));
+            I eps1_I = iadd(imul(iadd(iscale(imul(w2C_hi_I, imul(c_nuw, phi2_max_I)), 0.5),
+                                      idiv(psi2_max_I, R_I)), I2_2k),
+                            imul(iscale(imul(iadd(imul(c_Aw, w2C_hi_I),
+                                                  imul(A_max_I, imul(w2C_hi_I, c_nuw))), phi2_max_I), 2.0), I1_2k));
+            I c0_I   = iadd(imul(imul(wt_hi_I, imul(C_max_I, phi2_max_I)), I2_2k),
+                            imul(iscale(imul(A_max_I, imul(wt_hi_I, imul(C_max_I, phi2_max_I))), 4.0), I1_2k));
+            I eps2_I = iadd(imul(imul(iadd(w2C_hi_I, ipt(1.0)), phi_max_I), I2_k),
+                            imul(iscale(imul(A_max_I, imul(w2C_hi_I, phi_max_I)), 4.0), I1_k));
+            I eps3_I = imul(iadd(R2_I, iscale(R_I, 4.0)), psi_max_I);
+            if (ihi(eps1_I) < 0.5) {
+                I gron_I = iinv(isub(ipt(1.0), ipt(ihi(eps1_I))));
+                I X0 = imul(gron_I, iadd(XR, c0_I));
+                I X1 = imul(gron_I, iadd(eps2_I, eps3_I));
+                I Aw0 = imul(c_Aw, X0), Aw1 = imul(c_Aw, X1);
+                I nuw0 = imul(c_nuw, X0), nuw1 = imul(c_nuw, X1);
+                I pw0 = iadd(idiv(Aw0, R_I), imul(R_I, imul(Aw0, phi2_max_I)));
+                I pw1 = iadd(iadd(idiv(Aw1, R_I), imul(R_I, imul(Aw1, phi2_max_I))),
+                             iscale(imul(R_I, imul(A_max_I, phi_max_I)), 2.0));
+                I qw0 = iadd(Aw0, imul(A_max_I, iadd(iscale(imul(wt_hi_I, C_max_I), 2.0), imul(w2C_hi_I, nuw0))));
+                I qw1 = iadd(Aw1, imul(A_max_I, imul(w2C_hi_I, nuw1)));
+                I eta0_I = iadd(imul(pw0, psi_max_I), imul(qw0, phi_max_I));
+                I eta1_I = iadd(imul(pw1, psi_max_I), imul(qw1, phi_max_I));
+                I q_m_e1 = isub(q_min_iv, ipt(ihi(eta1_I)));
+                if (ipos(q_m_e1) && ihi(idiv(ipt(ihi(eta0_I)), q_m_e1)) < gR_lo) {
                     nd_ok = 1;
                 }
             }
@@ -3221,21 +3528,29 @@ static __attribute__((noinline)) int certify_tail_derivs(const TailCert *tc, I w
     if (Mpp_out) {
         double Bs2 = 10.0, B_m2 = 15.0, B_nu2 = 80.0;
         double M2 = 5.0, M2p = 40.0;
-        double A2_max = 2.0 * A_max_d * A_max_d * B_m2 / R_star + 2.0 * A1_max * A1_max;
-        double p2_max = A2_max / R_star
-                        + R_star * (A2_max*phi_max*phi_max + 4.0*A1_max*phi_max*M1_new
-                                    + 2.0*A_max_d*(M1_new*M1_new + phi_max*M2));
-        double q2_max = A2_max
-                        + 2.0 * A1_max * (2.0*wt_hi_d*Bs1*C_max_d + wt_hi_d*wt_hi_d*B_nu1*C_max_d)
-                        + A_max_d * C_max_d * (2.0*Bs1*Bs1 + 2.0*wt_hi_d*Bs2 + 4.0*wt_hi_d*Bs1*B_nu1
-                                               + wt_hi_d*wt_hi_d*(B_nu1*B_nu1 + B_nu2));
-        double G2 = p2_max * psi_max + 2.0 * p1_max * M1p_new + q2_max * phi_max + 2.0 * q1_max * M1_new;
-        double C2 = G2 / (q_min - alpha * alpha);
+        I Bs2_I = ipt(Bs2), B_m2_I = ipt(B_m2), B_nu2_I = ipt(B_nu2), M2_I = ipt(M2);
+        I A2_max_I = ipt(ihi(iadd(idiv(iscale(imul(isq(A_max_I), B_m2_I), 2.0), R_I),
+                                  iscale(isq(A1_max_I), 2.0))));
+        I p2_max_I = ipt(ihi(iadd(idiv(A2_max_I, R_I),
+                                  imul(R_I, iadd(imul(A2_max_I, phi2_max_I),
+                                                 iadd(iscale(imul(A1_max_I, imul(phi_max_I, M1_new_I)), 4.0),
+                                                      iscale(imul(A_max_I, iadd(isq(M1_new_I), imul(phi_max_I, M2_I))), 2.0)))))));
+        I q2_max_I = ipt(ihi(iadd(A2_max_I,
+                                  iadd(iscale(imul(A1_max_I, iadd(iscale(imul(wt_hi_I, imul(Bs1_I, C_max_I)), 2.0),
+                                                                  imul(w2C_hi_I, B_nu1_I))), 2.0),
+                                       imul(imul(A_max_I, C_max_I),
+                                            iadd(iscale(isq(Bs1_I), 2.0),
+                                                 iadd(iscale(imul(wt_hi_I, Bs2_I), 2.0),
+                                                      iadd(iscale(imul(wt_hi_I, imul(Bs1_I, B_nu1_I)), 4.0),
+                                                           imul(isq(wt_hi_I), iadd(isq(B_nu1_I), B_nu2_I))))))))));
+        I G2_I = ipt(ihi(iadd(iadd(imul(p2_max_I, psi_max_I), iscale(imul(p1_max_I, M1p_new_I), 2.0)),
+                              iadd(imul(q2_max_I, phi_max_I), iscale(imul(q1_max_I, M1_new_I), 2.0)))));
+        double C2 = ihi(idiv(G2_I, denom_q));
 
         I s1_2 = isq(s1_iv);
         I phi2_0 = iadd(phi.ss, iadd(iscale(imul(s1_iv, phi.sw), 2.0), imul(s1_2, phi.ww)));
         I psi2_0 = iadd(psi.ss, iadd(iscale(imul(s1_iv, psi.sw), 2.0), imul(s1_2, psi.ww)));
-        I W2_0   = iadd(psi2_0, iscale(phi2_0, alpha));
+        I W2_0   = iadd(psi2_0, imul(alpha_I, phi2_0));
 
         I s2_a = idiv(isub(phi2_0, ipt(C2)), ineg(phi.w));
         I s2_b = idiv(W2_0, ineg(W1_w));
@@ -3251,45 +3566,56 @@ static __attribute__((noinline)) int certify_tail_derivs(const TailCert *tc, I w
         I Delta2 = idiv(num_D2, W1_w);
         double phi2_R = dmin(imag(iadd(phi2_0, imul(s2_iv, phi.w))), imag(Delta2));
         double M2_new = dmax(phi2_R, C2);
-        double M2p_new = exp_d_hi * (q_max * M2_new + G2) * J_int;
+        I M2_new_I = ipt(M2_new);
+        double M2p_new = ihi(imul(exp_d_I, imul(iadd(imul(q_max_I, M2_new_I), G2_I), J_int_I)));
+        I M2p_new_I = ipt(M2p_new);
         if (!(M2_new <= M2 && M2p_new <= M2p)) return 0;
 
-        double beta2 = 2.0 * alpha;
-        double I2b2 = R_star*R_star/beta2 + 2.0*R_star/(beta2*beta2) + 2.0/(beta2*beta2*beta2);
-        double I1b2 = R_star/beta2 + 1.0/(beta2*beta2);
-        double w2C_0 = wt_hi_d * wt_hi_d * C_max_d;
-        double w2C_1 = 2.0*wt_hi_d*Bs1*C_max_d + w2C_0*B_nu1;
-        double w2C_2 = 2.0*Bs1*Bs1*C_max_d + 2.0*wt_hi_d*Bs2*C_max_d
-                       + 4.0*wt_hi_d*Bs1*B_nu1*C_max_d + w2C_0*(B_nu1*B_nu1 + B_nu2);
-        double phi2_d0 = phi_max * phi_max;
-        double phi2_d1 = 2.0 * phi_max * M1_new;
-        double phi2_d2 = 2.0 * (M1_new * M1_new + phi_max * M2_new);
-        double psi2_d0 = psi_max * psi_max;
-        double psi2_d1 = 2.0 * psi_max * M1p_new;
-        double psi2_d2 = 2.0 * (M1p_new * M1p_new + psi_max * M2p_new);
-        double Ainv_1 = A1_max;
-        double Ainv_2 = A2_max + 2.0 * A1_max * A1_max;
-        double c_m2 = 0.5 * (w2C_2*phi2_d0 + 2.0*w2C_1*phi2_d1 + (w2C_0 + 1.0)*phi2_d2
-                             + Ainv_2*psi2_d0 + 2.0*Ainv_1*psi2_d1 + psi2_d2);
-        double Aw2C_1 = A1_max * w2C_0 + A_max_d * w2C_1;
-        double Aw2C_2 = A2_max * w2C_0 + 2.0 * A1_max * w2C_1 + A_max_d * w2C_2;
-        double c_nu2 = 2.0 * (Aw2C_2*phi2_d0 + 2.0*Aw2C_1*phi2_d1 + A_max_d*w2C_0*phi2_d2 + psi2_d2);
-        double dm2_tail  = c_m2 * I2b2;
-        double dnu2_tail = c_nu2 * I1b2;
+        I beta2a_I = iscale(alpha_I, 2.0);
+        I beta2a_2 = isq(beta2a_I), beta2a_3 = imul(beta2a_2, beta2a_I);
+        I I2b2_I = ipt(ihi(iadd(idiv(R2_I, beta2a_I),
+                                iadd(idiv(iscale(R_I, 2.0), beta2a_2), idiv(ipt(2.0), beta2a_3)))));
+        I I1b2_I = ipt(ihi(iadd(idiv(R_I, beta2a_I), iinv(beta2a_2))));
+        I w2C_0 = w2C_hi_I;
+        I w2C_1 = iadd(iscale(imul(wt_hi_I, imul(Bs1_I, C_max_I)), 2.0), imul(w2C_0, B_nu1_I));
+        I w2C_2 = iadd(iscale(imul(isq(Bs1_I), C_max_I), 2.0),
+                       iadd(iscale(imul(wt_hi_I, imul(Bs2_I, C_max_I)), 2.0),
+                            iadd(iscale(imul(wt_hi_I, imul(Bs1_I, imul(B_nu1_I, C_max_I))), 4.0),
+                                 imul(w2C_0, iadd(isq(B_nu1_I), B_nu2_I)))));
+        I phi2_d0 = phi2_max_I;
+        I phi2_d1 = iscale(imul(phi_max_I, M1_new_I), 2.0);
+        I phi2_d2 = iscale(iadd(isq(M1_new_I), imul(phi_max_I, M2_new_I)), 2.0);
+        I psi2_d0 = psi2_max_I;
+        I psi2_d1 = iscale(imul(psi_max_I, M1p_new_I), 2.0);
+        I psi2_d2 = iscale(iadd(isq(M1p_new_I), imul(psi_max_I, M2p_new_I)), 2.0);
+        I Ainv_1 = A1_max_I;
+        I Ainv_2 = iadd(A2_max_I, iscale(isq(A1_max_I), 2.0));
+        I c_m2_I = iscale(iadd(iadd(imul(w2C_2, phi2_d0), iscale(imul(w2C_1, phi2_d1), 2.0)),
+                               iadd(imul(iadd(w2C_0, ipt(1.0)), phi2_d2),
+                                    iadd(imul(Ainv_2, psi2_d0),
+                                         iadd(iscale(imul(Ainv_1, psi2_d1), 2.0), psi2_d2)))), 0.5);
+        I Aw2C_1 = iadd(imul(A1_max_I, w2C_0), imul(A_max_I, w2C_1));
+        I Aw2C_2 = iadd(imul(A2_max_I, w2C_0), iadd(iscale(imul(A1_max_I, w2C_1), 2.0), imul(A_max_I, w2C_2)));
+        I c_nu2_I = iscale(iadd(imul(Aw2C_2, phi2_d0),
+                                iadd(iscale(imul(Aw2C_1, phi2_d1), 2.0),
+                                     iadd(imul(A_max_I, imul(w2C_0, phi2_d2)), psi2_d2))), 2.0);
+        double dm2_tail  = ihi(imul(c_m2_I, I2b2_I));
+        double dnu2_tail = ihi(imul(c_nu2_I, I1b2_I));
 
         I dA2_comb = iadd(aff4_dot(&slot[3], c_m),
                           iadd(iscale(imul(s1_iv, aff4_dot(&slot[4], c_m)), 2.0),
                                imul(s1_2, aff4_dot(&slot[5], c_m))));
         I m2_R = isub(iadd(imul(gam, dA2_comb), imul(imul(gam, km), isym(M2_new))),
-                      imul(idiv(ipt(R_star), imul(y[0].v, isq(y[0].v))), isq(dA1)));
+                      imul(idiv(R_I, imul(y[0].v, isq(y[0].v))), isq(dA1)));
 
         I C1_R = iadd(C.s, imul(s1_iv, C.w));
         I C2_R = iadd(C.ss, iadd(iscale(imul(s1_iv, C.sw), 2.0),
                       iadd(imul(s1_2, C.ww), imul(s2_iv, C.w))));
         I nu2_R = isub(isq(idiv(C1_R, C.v)), idiv(C2_R, C.v));
-        double lam2_max = A2_max + 2.0 * A_max_d * (imag(m2_R) + dm2_tail) / R_star;
-        if (!(imag(m2_R) + dm2_tail <= B_m2)) return 0;
-        if (!(imag(nu2_R) + dnu2_tail + 2.0 * lam2_max <= B_nu2)) return 0;
+        I m2_tot_I = iadd(ipt(imag(m2_R)), ipt(dm2_tail));
+        I lam2_max_I = iadd(A2_max_I, idiv(iscale(imul(A_max_I, m2_tot_I), 2.0), R_I));
+        if (!(ihi(m2_tot_I) <= B_m2)) return 0;
+        if (!(ihi(iadd(iadd(ipt(imag(nu2_R)), ipt(dnu2_tail)), iscale(lam2_max_I, 2.0))) <= B_nu2)) return 0;
 
         *Mpp_out = iadd(m2_R, isym(dm2_tail));
     }
@@ -3298,7 +3624,8 @@ static __attribute__((noinline)) int certify_tail_derivs(const TailCert *tc, I w
 
 /* Enclose M'(sigma), M''(sigma), w0'(sigma), and phi_w non-decay at a point sigma_iv. */
 static int certify_mass_derivs(I sigma_iv, double wt_lo, double wt_hi, double s_ref, double R_star,
-                               I *Mp_out, I *Mpp_out, I *M_out, I *w0p_out, int *nondecay_out) {
+                               I *Mp_out, I *Mpp_out, I *M_out, I *w0p_out, int *nondecay_out,
+                               TailCert *tc_out) {
     double r_start = 0.03125; /* 1/32 for ultra-tight JTM3 origin (s0^4 = 2^-40) */
     I r0 = ipt(r_start);
     I wt_iv = iiv(wt_lo, wt_hi);
@@ -3311,6 +3638,7 @@ static int certify_mass_derivs(I sigma_iv, double wt_lo, double wt_hi, double s_
 
     g_bad = 0;
     if (!certify_background_and_tail(sigma_iv, wt_lo, wt_hi, R_star, &tc, bg_at_R)) return 0;
+    if (tc_out) *tc_out = tc;
     if (!certify_j2_origin(r0, sigma_iv, wt_iv, s_ref, y)) return 0;
     for (s = 0; s < 6; s++) {
         I b4[4];
@@ -3614,7 +3942,9 @@ static __attribute__((noinline)) int certify_mass_derivs_mvt(I sigma_iv, double 
         double c1_f = 0.0, b_lo_f = 0.0, b_hi_f = 0.0, klo_f = 0.0, khi_f = 0.0;
 
         for (pass = 0; pass < 3; pass++) {
-            I exp_m_d = iiv(1.0 - delta_hi, 1.0);
+            I one_m_d = isub(ipt(1.0), ipt(delta_hi));
+            if (!ipos(one_m_d)) return 0;
+            I exp_m_d = iiv(ilo(one_m_d), 1.0);
             c_inf_iv = imul(c_R, exp_m_d);
             w0_iv = imul(wt_iv, isqrt(c_inf_iv));
             if (!(ihi(w0_iv) < 0.99 && ilo(w0_iv) > 0.1)) return 0;
@@ -3634,13 +3964,15 @@ static __attribute__((noinline)) int certify_mass_derivs_mvt(I sigma_iv, double 
                 b_lo_f = to_dyadic24(b_lo_f); b_hi_f = to_dyadic24(b_hi_f);
             }
             {
-                double umax = 1.0 / R_star;
-                double rhi_max = -khi_f + dmax(0.0, c1_f * umax) + dmax(0.0, b_hi_f) * umax * umax;
-                if (!(rhi_max < -0.25)) return 0;
-                kdec = -rhi_max;
+                I u_all = iiv(0.0, ihi(iinv(ipt(R_star))));
+                I u2_all = isq(u_all);
+                I rhi_all = iadd(ipt(-khi_f), iadd(imul(ipt(c1_f), u_all), imul(ipt(b_hi_f), u2_all)));
+                I rlo_all = iadd(ipt(-klo_f), iadd(imul(ipt(c1_f), u_all), imul(ipt(b_lo_f), u2_all)));
+                if (!(ihi(rhi_all) < -0.25)) return 0;
+                kdec = ilo(ineg(rhi_all));
                 if (!(ilo(imul(ipt(1.5), ipt(kdec))) > ihi(kap_iv) &&
                       ilo(imul(ipt(1.5), ipt(kdec))) > klo_f)) return 0;
-                rho_abs_max = klo_f + dabs(c1_f) * umax + dmax(dabs(b_lo_f), dabs(b_hi_f)) * umax * umax;
+                rho_abs_max = dmax(imag(rhi_all), imag(rlo_all));
             }
             {
                 I kI = ipt(kdec), k2 = imul(kI, ipt(2.0)), R_I = ipt(R_star);
@@ -3667,19 +3999,32 @@ static __attribute__((noinline)) int certify_mass_derivs_mvt(I sigma_iv, double 
 
         {
             int nu_sub = 32, j;
-            double umax = 1.0 / R_star;
+            double u_grid[33];
+            I one_m_d = isub(ipt(1.0), ipt(delta_hi));
+            I exp_d;
+            if (!ipos(one_m_d)) return 0;
+            exp_d = iiv(1.0, ihi(iinv(one_m_d)));
+            if (!(ilo(imul(ipt(kdec), ipt(R_star))) > 1.0)) return 0;
+            if (!(ilo(imul(ipt(2.0), imul(ipt(kdec), ipt(R_star)))) > 3.0)) return 0;
+            if (!(ilo(idiv(iscale(M_iv, 2.0), isq(ipt(R_star)))) >
+                  ihi(imul(ipt(R_star), isq(ipt(phi_max)))))) return 0;
+
+            u_grid[0] = 0.0;
+            for (j = 1; j < nu_sub; j++) {
+                u_grid[j] = ilo(idiv(ipt((double)j), imul(ipt((double)nu_sub), ipt(R_star))));
+                if (u_grid[j] < u_grid[j - 1]) u_grid[j] = u_grid[j - 1];
+            }
+            u_grid[nu_sub] = ihi(iinv(ipt(R_star)));
+
             for (j = 0; j < nu_sub; j++) {
-                I uI = iiv(umax * j / nu_sub, umax * (j + 1) / nu_sub);
+                I uI = iiv(u_grid[j], u_grid[j + 1]);
                 I Ainv_u = isub(ipt(1.0), imul(iscale(M_iv, 2.0), uI));
                 if (!ipos(Ainv_u)) return 0;
                 I A_u = iinv(Ainv_u);
-                I exp_d = iiv(1.0, 1.0 / (1.0 - delta_hi));
                 I w2_iv = imul(isq(w0_iv), exp_d);
                 I one_m_2w2 = isub(ipt(1.0), iscale(w2_iv, 2.0));
                 I M2 = isq(M_iv), u2 = isq(uI);
-                I rphi2_box = iiv(0.0, R_star * phi_max * phi_max);
-                if (j == 0 && !(2.0 * kdec * R_star > 1.0)) return 0;
-                if (j == 0 && !(2.0 * ilo(M_iv) / (R_star * R_star) > R_star * phi_max * phi_max)) return 0;
+                I rphi2_box = iiv(0.0, ihi(imul(ipt(R_star), isq(ipt(phi_max)))));
                 int bar;
                 for (bar = 0; bar < 2; bar++) {
                     I kI = ipt(bar == 0 ? khi_f : klo_f);
@@ -3701,36 +4046,65 @@ static __attribute__((noinline)) int certify_mass_derivs_mvt(I sigma_iv, double 
             }
         }
 
+        /* FIRST-EXIT MVT shooting at dw = -dw_rad and +dw_rad, ruling out opposite earlier exit! */
         {
             double r_max_ext = R_star + 45.0;
             int side;
             for (side = 0; side < 2; side++) {
                 I dws = ipt(side == 0 ? -dw_rad : dw_rad);
+                I ddws = isub(dws, ipt(imid(dws)));
                 Aff sh[6];
                 I ys[4], yb[4];
                 int exited = 0;
                 if (!init_mvt_slots(r0, sigma_iv, wt_mid, s_ref, dws, 0, sh)) return 0;
-                for (r_cur = r_start; r_cur < r_max_ext; ) {
+                for (r_cur = r_start; r_cur < R_star - 1e-12; ) {
                     double h = step_size_at(r_cur);
-                    if (!j2_mvt_step_aff(ipt(r_cur), h, sigma_iv, wt_mid, s_ref, dws, 0, sh, yb, NULL)) break;
-                    mvt_eval_v(sh, ds_iv, ipt(0.0), ys);
+                    if (r_cur + h > R_star) h = R_star - r_cur;
+                    if (!j2_mvt_step_aff(ipt(r_cur), h, sigma_iv, wt_mid, s_ref, dws, 0, sh, yb, NULL)) return 0;
+                    if (!ipos(yb[2])) return 0;
                     r_cur += h;
+                }
+                mvt_eval_v(sh, ds_iv, ddws, ys);
+                if (!ipos(ys[2])) return 0;
+                {
+                    I rlo_R, rhi_R, rho_R = idiv(ys[3], ys[2]);
+                    eval_funnel_barriers(klo_f, khi_f, c1_f, b_lo_f, b_hi_f, ipt(R_star), &rlo_R, &rhi_R);
                     if (side == 0) {
-                        if (ipos(ys[3])) { exited = 1; break; }
-                        if (r_cur >= R_star && ipos(ys[2])) {
-                            double u = 1.0 / r_cur;
-                            double rh = -khi_f + c1_f * u + b_hi_f * u * u;
-                            I rho_s = idiv(ys[3], ys[2]);
-                            if (ilo(rho_s) > rh) { exited = 1; break; }
-                        }
+                        if (ilo(rho_R) > ihi(rhi_R)) exited = 1;
+                        else if (!(ilo(rho_R) > ihi(rlo_R))) return 0;
                     } else {
-                        if (ineg_s(ys[2])) { exited = 1; break; }
-                        if (r_cur >= R_star && ipos(ys[2])) {
-                            double u = 1.0 / r_cur;
-                            double rl = -klo_f + c1_f * u + b_lo_f * u * u;
-                            I rho_s = idiv(ys[3], ys[2]);
-                            if (ihi(rho_s) < rl) { exited = 1; break; }
+                        if (ihi(rho_R) < ilo(rlo_R)) exited = 1;
+                        else if (!(ihi(rho_R) < ilo(rhi_R))) return 0;
+                    }
+                }
+                {
+                    I ws_iv = iadd(ipt(wt_mid), iadd(imul(ipt(s_ref), ds_iv), dws));
+                    I ws2_iv = isq(ws_iv);
+                    I rho_prev = idiv(ys[3], ys[2]);
+                    for (r_cur = R_star; !exited && r_cur < r_max_ext; ) {
+                        double h = step_size_at(r_cur);
+                        double r_next = r_cur + h;
+                        I rlo_st, rhi_st, rlo_en, rhi_en, rho_st, rho_en;
+                        if (!j2_mvt_step_aff(ipt(r_cur), h, sigma_iv, wt_mid, s_ref, dws, 0, sh, yb, NULL)) break;
+                        if (!ipos(yb[2])) break;
+                        rho_st = enclose_rho_step(ipt(r_cur), h, ws2_iv, rho_prev, yb[0], yb[1], yb[2], yb[3]);
+                        eval_funnel_barriers(klo_f, khi_f, c1_f, b_lo_f, b_hi_f, iiv(r_cur, r_next), &rlo_st, &rhi_st);
+                        if (side == 0) {
+                            if (!(ilo(rho_st) > ihi(rlo_st))) break;
+                        } else {
+                            if (!(ihi(rho_st) < ilo(rhi_st))) break;
                         }
+                        mvt_eval_v(sh, ds_iv, ddws, ys);
+                        if (!ipos(ys[2])) break;
+                        rho_en = idiv(ys[3], ys[2]);
+                        eval_funnel_barriers(klo_f, khi_f, c1_f, b_lo_f, b_hi_f, ipt(r_next), &rlo_en, &rhi_en);
+                        if (side == 0) {
+                            if (ilo(rho_en) > ihi(rhi_en)) { exited = 1; break; }
+                        } else {
+                            if (ihi(rho_en) < ilo(rlo_en)) { exited = 1; break; }
+                        }
+                        rho_prev = rho_en;
+                        r_cur = r_next;
                     }
                 }
                 if (!exited) return 0;
@@ -3752,7 +4126,7 @@ static __attribute__((noinline)) int certify_mass_derivs_mvt(I sigma_iv, double 
 static __attribute__((noinline)) int full_step_mvt_aff(I r, double h, I s_iv, double wt_mid,
                                                        double s_ref, I dw_iv, Aff slot[6], Aff *plk,
                                                        I *symp_io, I *det_box_out, I *ddet_box_out,
-                                                       double lam_shift) {
+                                                       I lam_shift) {
     I hI = ipt(h), tI = iiv(0.0, h), rI = iadd(r, tI);
     double s_mid = imid(s_iv);
     I ds_iv = isub(s_iv, ipt(s_mid));
@@ -3962,7 +4336,7 @@ static __attribute__((noinline)) int full_step_mvt_aff(I r, double h, I s_iv, do
 /* Certify shifted mode count N_{< lam_shift}(sigma) across an entire subinterval sigma_iv using MVT! */
 static __attribute__((noinline)) int certify_star_modes_mvt_sh(I sigma_iv, double wt_mid, double s_ref,
                                                                double dw_rad, double R_star,
-                                                               int expected_modes, double lam_shift,
+                                                               int expected_modes, I lam_shift,
                                                                ModeCert *mc) {
     double r_start = 0.03125;
     double s_mid = imid(sigma_iv);
@@ -4036,7 +4410,9 @@ static __attribute__((noinline)) int certify_star_modes_mvt_sh(I sigma_iv, doubl
         double c1_f = 0.0, b_lo_f = 0.0, b_hi_f = 0.0, klo_f = 0.0, khi_f = 0.0;
 
         for (pass = 0; pass < 3; pass++) {
-            I exp_m_d = iiv(1.0 - delta_hi, 1.0);
+            I one_m_d = isub(ipt(1.0), ipt(delta_hi));
+            if (!ipos(one_m_d)) return 0;
+            I exp_m_d = iiv(ilo(one_m_d), 1.0);
             c_inf_iv = imul(c_R, exp_m_d);
             w0_iv = imul(wt_iv, isqrt(c_inf_iv));
             if (!(ihi(w0_iv) < 0.99 && ilo(w0_iv) > 0.1)) return 0;
@@ -4053,13 +4429,15 @@ static __attribute__((noinline)) int certify_star_modes_mvt_sh(I sigma_iv, doubl
                 b_lo_f = to_dyadic24(b_lo_f); b_hi_f = to_dyadic24(b_hi_f);
             }
             {
-                double umax = 1.0 / R_star;
-                double rhi_max = -khi_f + dmax(0.0, c1_f * umax) + dmax(0.0, b_hi_f) * umax * umax;
-                if (!(rhi_max < -0.25)) return 0;
-                kdec = -rhi_max;
+                I u_all = iiv(0.0, ihi(iinv(ipt(R_star))));
+                I u2_all = isq(u_all);
+                I rhi_all = iadd(ipt(-khi_f), iadd(imul(ipt(c1_f), u_all), imul(ipt(b_hi_f), u2_all)));
+                I rlo_all = iadd(ipt(-klo_f), iadd(imul(ipt(c1_f), u_all), imul(ipt(b_lo_f), u2_all)));
+                if (!(ihi(rhi_all) < -0.25)) return 0;
+                kdec = ilo(ineg(rhi_all));
                 if (!(ilo(imul(ipt(1.5), ipt(kdec))) > ihi(kap_iv) &&
                       ilo(imul(ipt(1.5), ipt(kdec))) > klo_f)) return 0;
-                rho_abs_max = klo_f + dabs(c1_f) * umax + dmax(dabs(b_lo_f), dabs(b_hi_f)) * umax * umax;
+                rho_abs_max = dmax(imag(rhi_all), imag(rlo_all));
             }
             {
                 I kI = ipt(kdec), k2 = imul(kI, ipt(2.0)), R_I = ipt(R_star);
@@ -4083,19 +4461,32 @@ static __attribute__((noinline)) int certify_star_modes_mvt_sh(I sigma_iv, doubl
         }
         {
             int nu_sub = 32, j;
-            double umax = 1.0 / R_star;
+            double u_grid[33];
+            I one_m_d = isub(ipt(1.0), ipt(delta_hi));
+            I exp_d;
+            if (!ipos(one_m_d)) return 0;
+            exp_d = iiv(1.0, ihi(iinv(one_m_d)));
+            if (!(ilo(imul(ipt(kdec), ipt(R_star))) > 1.0)) return 0;
+            if (!(ilo(imul(ipt(2.0), imul(ipt(kdec), ipt(R_star)))) > 3.0)) return 0;
+            if (!(ilo(idiv(iscale(M_iv, 2.0), isq(ipt(R_star)))) >
+                  ihi(imul(ipt(R_star), isq(ipt(phi_max)))))) return 0;
+
+            u_grid[0] = 0.0;
+            for (j = 1; j < nu_sub; j++) {
+                u_grid[j] = ilo(idiv(ipt((double)j), imul(ipt((double)nu_sub), ipt(R_star))));
+                if (u_grid[j] < u_grid[j - 1]) u_grid[j] = u_grid[j - 1];
+            }
+            u_grid[nu_sub] = ihi(iinv(ipt(R_star)));
+
             for (j = 0; j < nu_sub; j++) {
-                I uI = iiv(umax * j / nu_sub, umax * (j + 1) / nu_sub);
+                I uI = iiv(u_grid[j], u_grid[j + 1]);
                 I Ainv_u = isub(ipt(1.0), imul(iscale(M_iv, 2.0), uI));
                 if (!ipos(Ainv_u)) return 0;
                 I A_u = iinv(Ainv_u);
-                I exp_d = iiv(1.0, 1.0 / (1.0 - delta_hi));
                 I w2_iv = imul(isq(w0_iv), exp_d);
                 I one_m_2w2 = isub(ipt(1.0), iscale(w2_iv, 2.0));
                 I M2 = isq(M_iv), u2 = isq(uI);
-                I rphi2_box = iiv(0.0, R_star * phi_max * phi_max);
-                if (j == 0 && !(2.0 * kdec * R_star > 1.0)) return 0;
-                if (j == 0 && !(2.0 * ilo(M_iv) / (R_star * R_star) > R_star * phi_max * phi_max)) return 0;
+                I rphi2_box = iiv(0.0, ihi(imul(ipt(R_star), isq(ipt(phi_max)))));
                 int bar;
                 for (bar = 0; bar < 2; bar++) {
                     I kI = ipt(bar == 0 ? khi_f : klo_f), bI = ipt(bar == 0 ? b_hi_f : b_lo_f), c1I = ipt(c1_f);
@@ -4113,30 +4504,63 @@ static __attribute__((noinline)) int certify_star_modes_mvt_sh(I sigma_iv, doubl
                 }
             }
         }
+        /* FIRST-EXIT MVT shooting at dw = +/- dw_rad, ruling out opposite earlier exit! */
         {
             double r_max_ext = R_star + 45.0;
             int side;
             for (side = 0; side < 2; side++) {
                 I dws = ipt(side == 0 ? -dw_rad : dw_rad);
+                I ddws = isub(dws, ipt(imid(dws)));
                 Aff sh[6]; I ys[4], yb[4]; int exited = 0;
                 if (!init_mvt_slots(r0, sigma_iv, wt_mid, s_ref, dws, 0, sh)) return 0;
-                for (r_cur = r_start; r_cur < r_max_ext; ) {
+                for (r_cur = r_start; r_cur < R_star - 1e-12; ) {
                     double h = step_size_at(r_cur);
-                    if (!j2_mvt_step_aff(ipt(r_cur), h, sigma_iv, wt_mid, s_ref, dws, 0, sh, yb, NULL)) break;
-                    mvt_eval_v(sh, ds_iv, ipt(0.0), ys);
+                    if (r_cur + h > R_star) h = R_star - r_cur;
+                    if (!j2_mvt_step_aff(ipt(r_cur), h, sigma_iv, wt_mid, s_ref, dws, 0, sh, yb, NULL)) return 0;
+                    if (!ipos(yb[2])) return 0;
                     r_cur += h;
+                }
+                mvt_eval_v(sh, ds_iv, ddws, ys);
+                if (!ipos(ys[2])) return 0;
+                {
+                    I rlo_R, rhi_R, rho_R = idiv(ys[3], ys[2]);
+                    eval_funnel_barriers(klo_f, khi_f, c1_f, b_lo_f, b_hi_f, ipt(R_star), &rlo_R, &rhi_R);
                     if (side == 0) {
-                        if (ipos(ys[3])) { exited = 1; break; }
-                        if (r_cur >= R_star && ipos(ys[2])) {
-                            double u = 1.0 / r_cur, rh = -khi_f + c1_f * u + b_hi_f * u * u;
-                            if (ilo(idiv(ys[3], ys[2])) > rh) { exited = 1; break; }
-                        }
+                        if (ilo(rho_R) > ihi(rhi_R)) exited = 1;
+                        else if (!(ilo(rho_R) > ihi(rlo_R))) return 0;
                     } else {
-                        if (ineg_s(ys[2])) { exited = 1; break; }
-                        if (r_cur >= R_star && ipos(ys[2])) {
-                            double u = 1.0 / r_cur, rl = -klo_f + c1_f * u + b_lo_f * u * u;
-                            if (ihi(idiv(ys[3], ys[2])) < rl) { exited = 1; break; }
+                        if (ihi(rho_R) < ilo(rlo_R)) exited = 1;
+                        else if (!(ihi(rho_R) < ilo(rhi_R))) return 0;
+                    }
+                }
+                {
+                    I ws_iv = iadd(ipt(wt_mid), iadd(imul(ipt(s_ref), ds_iv), dws));
+                    I ws2_iv = isq(ws_iv);
+                    I rho_prev = idiv(ys[3], ys[2]);
+                    for (r_cur = R_star; !exited && r_cur < r_max_ext; ) {
+                        double h = step_size_at(r_cur);
+                        double r_next = r_cur + h;
+                        I rlo_st, rhi_st, rlo_en, rhi_en, rho_st, rho_en;
+                        if (!j2_mvt_step_aff(ipt(r_cur), h, sigma_iv, wt_mid, s_ref, dws, 0, sh, yb, NULL)) break;
+                        if (!ipos(yb[2])) break;
+                        rho_st = enclose_rho_step(ipt(r_cur), h, ws2_iv, rho_prev, yb[0], yb[1], yb[2], yb[3]);
+                        eval_funnel_barriers(klo_f, khi_f, c1_f, b_lo_f, b_hi_f, iiv(r_cur, r_next), &rlo_st, &rhi_st);
+                        if (side == 0) {
+                            if (!(ilo(rho_st) > ihi(rlo_st))) break;
+                        } else {
+                            if (!(ihi(rho_st) < ilo(rhi_st))) break;
                         }
+                        mvt_eval_v(sh, ds_iv, ddws, ys);
+                        if (!ipos(ys[2])) break;
+                        rho_en = idiv(ys[3], ys[2]);
+                        eval_funnel_barriers(klo_f, khi_f, c1_f, b_lo_f, b_hi_f, ipt(r_next), &rlo_en, &rhi_en);
+                        if (side == 0) {
+                            if (ilo(rho_en) > ihi(rhi_en)) { exited = 1; break; }
+                        } else {
+                            if (ihi(rho_en) < ilo(rlo_en)) { exited = 1; break; }
+                        }
+                        rho_prev = rho_en;
+                        r_cur = r_next;
                     }
                 }
                 if (!exited) return 0;
@@ -4153,7 +4577,7 @@ static __attribute__((noinline)) int certify_star_modes_mvt_sh(I sigma_iv, doubl
     {
         double K0[3], K1[3], K2[3];
         build_riccati_witness(imid(mc->tc.w0), imid(mc->tc.M_adm),
-                              lam_shift * imid(mc->tc.c_inf), K0, K1, K2);
+                              imid(lam_shift) * imid(mc->tc.c_inf), K0, K1, K2);
         I y1 = plk[0], m1 = ipt(plk_aff.mid[0]);
         if (iin0(y1) || iin0(m1)) return 0;
         I inv_m1_y1 = iinv(imul(m1, y1));
@@ -4205,14 +4629,32 @@ static __attribute__((noinline)) int certify_star_modes_mvt_sh(I sigma_iv, doubl
     return !g_bad;
 }
 
+typedef struct {
+    I s_iv;
+    double s_mid, w_mid, s_ref, dw_rad;
+    TailCert tc;
+} SliceRec;
+
+static int affine_bracket_subset_at(const SliceRec *inner, const SliceRec *outer, I s_pt) {
+    I ci = iadd(ipt(inner->w_mid), imul(ipt(inner->s_ref), isub(s_pt, ipt(inner->s_mid))));
+    I co = iadd(ipt(outer->w_mid), imul(ipt(outer->s_ref), isub(s_pt, ipt(outer->s_mid))));
+    I in_lo = isub(ci, ipt(inner->dw_rad)), in_hi = iadd(ci, ipt(inner->dw_rad));
+    I ou_lo = isub(co, ipt(outer->dw_rad)), ou_hi = iadd(co, ipt(outer->dw_rad));
+    return (ilo(in_lo) >= ihi(ou_lo)) && (ihi(in_hi) <= ilo(ou_hi));
+}
+
 /* ==================== Main Driver ==================== */
 
 int main(void) {
     int all_ok = 1;
     set_round_up();
+    if ((get_mxcsr() & 0xE040u) != 0x4000u) {
+        fprintf(stderr, "FATAL: MXCSR RC=+inf / FTZ=0 / DAZ=0 verification failed (0x%x)\n", get_mxcsr());
+        return 2;
+    }
 
     printf("=== MINI-BOSON STAR RADIAL STABILITY ACROSS THE KAUP MASS ===\n");
-    printf("Arithmetic: binary64 MXCSR RC=+inf, zero-libm, zero-FMA, zero-hwsqrt, zero-x87\n\n");
+    printf("Arithmetic: binary64 MXCSR RC=+inf (FTZ=0, DAZ=0), zero-libm, zero-FMA, zero-hwsqrt, zero-x87\n\n");
 
     /* ============================================================================
      * [1] Certified Backgrounds, Exterior Funnels, and Radial Mode Counts (0 vs 1)
@@ -4239,8 +4681,8 @@ int main(void) {
         for (c = 0; c < 7; c++) {
             I s0 = irat(cases[c].num, cases[c].den);
             double eps_w = 2e-11;
-            double wt_lo = cases[c].wt_mid - eps_w;
-            double wt_hi = cases[c].wt_mid + eps_w;
+            double wt_lo = ilo(isub(ipt(cases[c].wt_mid), ipt(eps_w)));
+            double wt_hi = ihi(iadd(ipt(cases[c].wt_mid), ipt(eps_w)));
             ModeCert mc;
             int ok = certify_star_modes(s0, wt_lo, wt_hi, cases[c].R_star,
                                         cases[c].expected_modes, 0, 1.0, &mc);
@@ -4251,18 +4693,31 @@ int main(void) {
                 all_ok = 0;
             } else {
                 printf("PASS | modes=%d | M=", mc.n_modes);
-                print_iv("%.9f", "%.9f", mc.tc.M_adm);
+                print_iv_dir(9, 0, 0, mc.tc.M_adm);
                 printf(" | w0=");
-                print_iv("%.8f", "%.8f", mc.tc.w0);
+                print_iv_dir(8, 0, 0, mc.tc.w0);
                 if (mc.n_modes == 1) {
                     printf(" | r_z=");
-                    print_iv("%.4f", "%.4f", mc.r_zero);
+                    print_iv_dir(5, 0, 0, mc.r_zero);
                 } else {
                     printf(" | r_z=none");
                 }
-                set_round_down();
-                printf(" | eig(R+K)>=%.4f eig(Mtail)>=%.5f\n", mc.rk_eig_lo, mc.mtail_eig_lo);
-                set_round_up();
+                printf(" | eig(R+K)>=");
+                print_dec_dir(mc.rk_eig_lo, 4, 0, 0, 0);
+                printf(" eig(Mtail)>=");
+                print_dec_dir(mc.mtail_eig_lo, 5, 0, 0, 0);
+                printf("\n");
+                printf("    hex: wt=");
+                print_iv_hex(iiv(wt_lo, wt_hi));
+                printf(" | M=");
+                print_iv_hex(mc.tc.M_adm);
+                printf(" | w0=");
+                print_iv_hex(mc.tc.w0);
+                if (mc.n_modes == 1) {
+                    printf(" | r_z=");
+                    print_iv_hex(mc.r_zero);
+                }
+                printf(" | eig(R+K)>=%a eig(Mtail)>=%a\n", mc.rk_eig_lo, mc.mtail_eig_lo);
             }
         }
     }
@@ -4276,27 +4731,41 @@ int main(void) {
         I sL = irat(271038, 1000000);
         I sR = irat(271078, 1000000);
         double wtL = 1.243148288009041, wtR = 1.243196851977403;
+        double wtL_lo = ilo(isub(ipt(wtL), ipt(1e-11))), wtL_hi = ihi(iadd(ipt(wtL), ipt(1e-11)));
+        double wtR_lo = ilo(isub(ipt(wtR), ipt(1e-11))), wtR_hi = ihi(iadd(ipt(wtR), ipt(1e-11)));
         double s_ref = to_dyadic24(1.2140992);
         I Mp_L, Mpp_L, M_L, w0p_L, Mp_R, Mpp_R, M_R, w0p_R;
+        TailCert tc22_L, tc22_R;
+        SliceRec rec19[80], rec18[40];
         int nd_L = 0, nd_R = 0;
-        int okL = certify_mass_derivs(sL, wtL - 1e-11, wtL + 1e-11, s_ref, 22.0,
-                                      &Mp_L, &Mpp_L, &M_L, &w0p_L, &nd_L);
-        int okR = certify_mass_derivs(sR, wtR - 1e-11, wtR + 1e-11, s_ref, 22.0,
-                                      &Mp_R, &Mpp_R, &M_R, &w0p_R, &nd_R);
+        int okL = certify_mass_derivs(sL, wtL_lo, wtL_hi, s_ref, 22.0,
+                                      &Mp_L, &Mpp_L, &M_L, &w0p_L, &nd_L, &tc22_L);
+        int okR = certify_mass_derivs(sR, wtR_lo, wtR_hi, s_ref, 22.0,
+                                      &Mp_R, &Mpp_R, &M_R, &w0p_R, &nd_R, &tc22_R);
         printf("  sigma_L=0.271038 (R*=22): %s | M'=", okL && ipos(Mp_L) ? "PASS (>0)" : "FAIL");
-        print_iv("%+.6e", "%+.6e", Mp_L);
+        print_iv_dir(6, 1, 1, Mp_L);
         printf(" | M''=");
-        print_iv("%+.4f", "%+.4f", Mpp_L);
+        print_iv_dir(4, 0, 1, Mpp_L);
         printf(" | w0'=");
-        print_iv("%+.4f", "%+.4f", w0p_L);
+        print_iv_dir(4, 0, 1, w0p_L);
+        printf("\n");
+        printf("    hex: wt="); print_iv_hex(iiv(wtL_lo, wtL_hi));
+        printf(" | M'="); print_iv_hex(Mp_L);
+        printf(" | M''="); print_iv_hex(Mpp_L);
+        printf(" | w0'="); print_iv_hex(w0p_L);
         printf("\n");
 
         printf("  sigma_R=0.271078 (R*=22): %s | M'=", okR && ineg_s(Mp_R) ? "PASS (<0)" : "FAIL");
-        print_iv("%+.6e", "%+.6e", Mp_R);
+        print_iv_dir(6, 1, 1, Mp_R);
         printf(" | M''=");
-        print_iv("%+.4f", "%+.4f", Mpp_R);
+        print_iv_dir(4, 0, 1, Mpp_R);
         printf(" | w0'=");
-        print_iv("%+.4f", "%+.4f", w0p_R);
+        print_iv_dir(4, 0, 1, w0p_R);
+        printf("\n");
+        printf("    hex: wt="); print_iv_hex(iiv(wtR_lo, wtR_hi));
+        printf(" | M'="); print_iv_hex(Mp_R);
+        printf(" | M''="); print_iv_hex(Mpp_R);
+        printf(" | w0'="); print_iv_hex(w0p_R);
         printf("\n");
 
         if (!(okL && ipos(Mp_L) && ineg_s(w0p_L) && nd_L &&
@@ -4341,6 +4810,9 @@ int main(void) {
                 double k15_j = ilo(imul(ipt(1.5), ipt(tc_j.kdec)));
                 if (!ineg_s(Mpp_j) || !ineg_s(w0p_j) || !nd_j ||
                     !(k15_j > ihi(tc_j.kappa) && k15_j > tc_j.klo_f)) { sub_ok = 0; all_nd = 0; break; }
+                rec19[j].s_iv = siv; rec19[j].s_mid = imid(siv);
+                rec19[j].w_mid = w_mid; rec19[j].s_ref = s_ref_j; rec19[j].dw_rad = 2.0e-8;
+                rec19[j].tc = tc_j;
                 Mpp_hull = (j == 0) ? Mpp_j : ihull(Mpp_hull, Mpp_j);
                 w0p_hull = (j == 0) ? w0p_j : ihull(w0p_hull, w0p_j);
                 M_hull = ihull(M_hull, M_j);
@@ -4360,41 +4832,45 @@ int main(void) {
                 double mmax_hi = dmin(ihi(M_hull), dmin(ihi(M_upper_L), ihi(M_upper_R)));
                 I M_max_iv = iiv(mmax_lo, mmax_hi);
                 printf("    Certified M''(sigma) on [0.271038, 0.271078] subset ");
-                print_iv("%+.4f", "%+.4f", Mpp_hull);
-                printf(" < 0\n");
+                print_iv_dir(4, 0, 1, Mpp_hull);
+                printf(" < 0 | hex="); print_iv_hex(Mpp_hull); printf("\n");
                 printf("    Certified w0'(sigma) on [0.271038, 0.271078] subset ");
-                print_iv("%+.4f", "%+.4f", w0p_hull);
-                printf(" < 0\n");
+                print_iv_dir(4, 0, 1, w0p_hull);
+                printf(" < 0 | hex="); print_iv_hex(w0p_hull); printf("\n");
                 printf("    Certified exterior funnel on [0.271038, 0.271078]: w0 in ");
-                print_iv("%.8f", "%.8f", w0_hull);
+                print_iv_dir(8, 0, 0, w0_hull);
                 printf(" | kappa in ");
-                print_iv("%.8f", "%.8f", kap_hull);
-                set_round_down();
-                printf(" | k_dec >= %.6f | 1.5*k_dec >= %.6f", kdec_min, k15_min);
-                set_round_up();
-                printf(" > kappa_lo <= %.6f: PASS\n", klo_max);
+                print_iv_dir(8, 0, 0, kap_hull);
+                printf(" | k_dec >= "); print_dec_dir(kdec_min, 6, 0, 0, 0);
+                printf(" | 1.5*k_dec >= "); print_dec_dir(k15_min, 6, 0, 0, 0);
+                printf(" > kappa_lo <= "); print_dec_dir(klo_max, 6, 0, 0, 1);
+                printf(": PASS\n");
+                printf("      hex: w0="); print_iv_hex(w0_hull);
+                printf(" | kappa="); print_iv_hex(kap_hull);
+                printf(" | k_dec>=%a 1.5*k_dec>=%a kappa_lo<=%a\n", kdec_min, k15_min, klo_max);
                 printf("    Certified phi_w non-decay on all 80 subintervals: %s\n",
                        all_nd ? "PASS (0 in spec(L(sigma)) <=> sigma = sigma_c)" : "FAIL");
                 printf("    => UNIQUE simple zero sigma_c in [0.271038, 0.271078]\n");
                 printf("    => Certified Kaup mass M_max = M(sigma_c) in ");
-                print_iv("%.9f", "%.9f", M_max_iv);
-                printf("\n");
+                print_iv_dir(9, 0, 0, M_max_iv);
+                printf(" | hex="); print_iv_hex(M_max_iv); printf("\n");
                 printf("    => Transverse slope d(Om_0^2)/dsigma(sigma_c) = -M''*w0'/(H_inf*w0*||v0||_W^2) < 0\n");
             } else {
                 all_ok = 0;
             }
         }
 
-        /* Section [2b]: Certified Om^2-shifted spectral isolation across ALL of [0.271038, 0.271078]!
+        /* Section [2b]: Certified exact rational +/- 1/500 shifted spectral isolation across [0.271038, 0.271078]!
          * Covers [0.271038, 0.271078] in 40 contiguous MVT subintervals of width 1e-6 at R*=18,
-         * certifying N_{< -0.002}(sigma) = 0 AND N_{< +0.002}(sigma) = 1 for EVERY real sigma
-         * in [0.271038, 0.271078]! */
-        printf("\n[2b] CERTIFIED SPECTRAL ISOLATION ON KAUP WINDOW [0.271038, 0.271078]\n");
+         * certifying N_{< -1/500}(sigma) = 0 AND N_{< +1/500}(sigma) = 1 AND strict gluing/tail positivity
+         * excluding BOTH endpoints +/- 1/500 from spec(L(sigma))! */
+        printf("\n[2b] CERTIFIED SPECTRAL ISOLATION ON KAUP WINDOW [0.271038, 0.271078] (EXACT +/- 1/500)\n");
         {
             int niso = 40, j;
             int iso_ok = 1;
             double min_rk_m = 1e100, min_mt_m = 1e100;
             double min_rk_p = 1e100, min_mt_p = 1e100;
+            I lam_m = irat(-1, 500), lam_p = irat(1, 500);
             I rz_p_hull = ipt(9.6);
             double span = 4.0e-5;
             double wpp_est = 2.9804;
@@ -4414,30 +4890,94 @@ int main(void) {
                 set_round_up();
                 s_ref_j = to_dyadic24(s_ref_j);
                 ModeCert mc_m, mc_p;
-                if (!certify_star_modes_mvt_sh(siv, w_mid, s_ref_j, 1.0e-9, 18.0, 0, -0.002, &mc_m) ||
-                    !certify_star_modes_mvt_sh(siv, w_mid, s_ref_j, 1.0e-9, 18.0, 1, +0.002, &mc_p)) {
+                if (!certify_star_modes_mvt_sh(siv, w_mid, s_ref_j, 1.0e-9, 18.0, 0, lam_m, &mc_m) ||
+                    !certify_star_modes_mvt_sh(siv, w_mid, s_ref_j, 1.0e-9, 18.0, 1, lam_p, &mc_p)) {
                     iso_ok = 0; break;
                 }
+                rec18[j].s_iv = siv; rec18[j].s_mid = imid(siv);
+                rec18[j].w_mid = w_mid; rec18[j].s_ref = s_ref_j; rec18[j].dw_rad = 1.0e-9;
+                rec18[j].tc = mc_m.tc;
                 if (mc_m.rk_eig_lo < min_rk_m) min_rk_m = mc_m.rk_eig_lo;
                 if (mc_m.mtail_eig_lo < min_mt_m) min_mt_m = mc_m.mtail_eig_lo;
                 if (mc_p.rk_eig_lo < min_rk_p) min_rk_p = mc_p.rk_eig_lo;
                 if (mc_p.mtail_eig_lo < min_mt_p) min_mt_p = mc_p.mtail_eig_lo;
                 rz_p_hull = (j == 0) ? mc_p.r_zero : ihull(rz_p_hull, mc_p.r_zero);
             }
-            printf("  40-subinterval MVT cover of [0.271038, 0.271078] (R*=18): %s\n", iso_ok ? "PASS" : "FAIL");
+            printf("  40-subinterval MVT cover of [0.271038, 0.271078] (R*=18, Lambda=+/-1/500): %s\n",
+                   iso_ok ? "PASS" : "FAIL");
             if (iso_ok) {
-                set_round_down();
-                printf("    Lambda = -0.002: N_{<-0.002}(sigma) = 0 | min eig(R+K)>=%.4f min eig(Mtail)>=%.5f\n",
-                       min_rk_m, min_mt_m);
-                printf("    Lambda = +0.002: N_{<+0.002}(sigma) = 1 | min eig(R+K)>=%.4f min eig(Mtail)>=%.5f | r_z in ",
-                       min_rk_p, min_mt_p);
-                set_round_up();
-                print_iv("%.4f", "%.4f", rz_p_hull);
-                printf("\n");
-                printf("    => UNIQUE simple isolated eigenvalue Om_0^2(sigma) in (-0.002, +0.002), Om_1^2 >= +0.002\n");
+                printf("    Lambda = -1/500: N_{<-1/500}(sigma) = 0 | min eig(R+K)>=");
+                print_dec_dir(min_rk_m, 4, 0, 0, 0);
+                printf(" min eig(Mtail)>=");
+                print_dec_dir(min_mt_m, 5, 0, 0, 0);
+                printf(" | hex: eig(R+K)>=%a eig(Mtail)>=%a\n", min_rk_m, min_mt_m);
+                printf("    Lambda = +1/500: N_{<+1/500}(sigma) = 1 | min eig(R+K)>=");
+                print_dec_dir(min_rk_p, 4, 0, 0, 0);
+                printf(" min eig(Mtail)>=");
+                print_dec_dir(min_mt_p, 5, 0, 0, 0);
+                printf(" | r_z in ");
+                print_iv_dir(5, 0, 0, rz_p_hull);
+                printf(" | hex: eig(R+K)>=%a eig(Mtail)>=%a r_z=", min_rk_p, min_mt_p);
+                print_iv_hex(rz_p_hull); printf("\n");
+                printf("    => Strict gluing & tail positivity exclude +/-1/500 from spec(L(sigma)): Om_0^2 in (-1/500, +1/500), Om_1^2 > +1/500\n");
             } else {
                 all_ok = 0;
             }
+        }
+
+        /* Section [2c]: Certified branch identity & overlapping bracket continuation across R*=18, 19, 22! */
+        printf("\n[2c] CERTIFIED BRANCH IDENTITY & OVERLAPPING BRACKET CONTINUATION (R*=18, 19, 22)\n");
+        {
+            int ok_18_19 = 1, ok_glue = 1, ok_22_19 = 1, j;
+            /* 1. For every j=0..79 (R*=19) and parent k=j/2 (R*=18): W_18(s) subset W_19(s) on I_j
+             *    AND F_19 is strict egress on [19, inf) for tail bounds of R*=18! */
+            for (j = 0; j < 80; j++) {
+                int k = j / 2;
+                I sa = irat(2710380 + 5 * j, 10000000);
+                I sb = irat(2710380 + 5 * (j + 1), 10000000);
+                if (!affine_bracket_subset_at(&rec18[k], &rec19[j], sa) ||
+                    !affine_bracket_subset_at(&rec18[k], &rec19[j], sb) ||
+                    !verify_funnel_egress_with_tail(&rec19[j].tc, &rec18[k].tc, 19.0)) {
+                    ok_18_19 = 0; break;
+                }
+            }
+            /* 2. Across all 79 internal boundaries sigma_{j+1}: W_18(sigma_{j+1}) sits inside BOTH
+             *    W_{19,j}(sigma_{j+1}) AND W_{19,j+1}(sigma_{j+1}) with funnel egress into BOTH! */
+            for (j = 0; j < 79; j++) {
+                int k = j / 2;
+                I s_bdry = irat(2710380 + 5 * (j + 1), 10000000);
+                if (!affine_bracket_subset_at(&rec18[k], &rec19[j], s_bdry) ||
+                    !affine_bracket_subset_at(&rec18[k], &rec19[j + 1], s_bdry) ||
+                    !verify_funnel_egress_with_tail(&rec19[j].tc, &rec18[k].tc, 19.0) ||
+                    !verify_funnel_egress_with_tail(&rec19[j + 1].tc, &rec18[k].tc, 19.0)) {
+                    ok_glue = 0; break;
+                }
+            }
+            /* 3. Endpoint R*=22 brackets at sigma_L, sigma_R: certify common R*=19 point funnel on
+             *    the same narrow [wt_lo, wt_hi] bracket and prove egress into BOTH F_22 and F_{19}! */
+            {
+                SliceRec rec22_L, rec22_R;
+                TailCert tc19_pt_L, tc19_pt_R;
+                I bg_tmp[NBG];
+                rec22_L.s_iv = sL; rec22_L.s_mid = imid(sL); rec22_L.w_mid = wtL;
+                rec22_L.s_ref = 0.0; rec22_L.dw_rad = 1e-11; rec22_L.tc = tc22_L;
+                rec22_R.s_iv = sR; rec22_R.s_mid = imid(sR); rec22_R.w_mid = wtR;
+                rec22_R.s_ref = 0.0; rec22_R.dw_rad = 1e-11; rec22_R.tc = tc22_R;
+                if (!affine_bracket_subset_at(&rec22_L, &rec19[0], sL) ||
+                    !affine_bracket_subset_at(&rec22_R, &rec19[79], sR) ||
+                    !certify_background_and_tail(sL, wtL_lo, wtL_hi, 19.0, &tc19_pt_L, bg_tmp) ||
+                    !certify_background_and_tail(sR, wtR_lo, wtR_hi, 19.0, &tc19_pt_R, bg_tmp) ||
+                    !verify_funnel_egress_with_tail(&tc22_L, &tc19_pt_L, 22.0) ||
+                    !verify_funnel_egress_with_tail(&tc22_R, &tc19_pt_R, 22.0) ||
+                    !verify_funnel_egress_with_tail(&rec19[0].tc, &tc19_pt_L, 19.0) ||
+                    !verify_funnel_egress_with_tail(&rec19[79].tc, &tc19_pt_R, 19.0)) {
+                    ok_22_19 = 0;
+                }
+            }
+            printf("  R*=18 (40 slices) subset R*=19 (80 slices) + funnel egress: %s\n", ok_18_19 ? "PASS" : "FAIL");
+            printf("  79 internal boundaries glued via W_18 subset W_{19,j} cap W_{19,j+1}: %s\n", ok_glue ? "PASS" : "FAIL");
+            printf("  R*=22 (sigma_L, sigma_R) == R*=19 via common R*=19 bridge + egress: %s\n", ok_22_19 ? "PASS" : "FAIL");
+            if (!(ok_18_19 && ok_glue && ok_22_19)) all_ok = 0;
         }
     }
 
@@ -4461,11 +5001,11 @@ int main(void) {
                                      1.2182534552221473 + 2e-11, 20.0, 0, 0, 1.05, &mc);
         int r5_ok = certify_mass_derivs(irat(272, 1000), 1.2443175747211672 - 1e-11,
                                         1.2443175747211672 + 1e-11, to_dyadic24(1.2169), 22.0,
-                                        &Mp_s, &Mpp_s, &M_s, &w0p_s, &nd_s);
+                                        &Mp_s, &Mpp_s, &M_s, &w0p_s, &nd_s, NULL);
         int r5  = (r5_ok && ipos(Mp_s)); /* claim M'(0.272) > 0 (shifted sigma_c bracket!) */
         int r6  = certify_star_modes_mvt_sh(ihull(irat(271038, 1000000), irat(271039, 1000000)),
                                             1.2431488951, to_dyadic24(1.2140992), 1.0e-9,
-                                            18.0, 0, +0.002, &mc); /* claim N_{<+0.002} = 0 */
+                                            18.0, 0, irat(1, 500), &mc); /* claim N_{<+1/500} = 0 */
 
         printf("  Sabotage 1a (claim 0 modes at sigma0=0.30):    %s\n", !r1a ? "REJECTED (OK)" : "UNEXPECTED PASS!");
         printf("  Sabotage 1b (claim 1 mode  at sigma0=0.25):    %s\n", !r1b ? "REJECTED (OK)" : "UNEXPECTED PASS!");
@@ -4473,7 +5013,7 @@ int main(void) {
         printf("  Sabotage 3  (shift w_tilde by +1e-3):          %s\n", !r3  ? "REJECTED (OK)" : "UNEXPECTED PASS!");
         printf("  Sabotage 4  (break self-adjoint V12 by 1.05):  %s\n", !r4  ? "REJECTED (OK)" : "UNEXPECTED PASS!");
         printf("  Sabotage 5  (shifted sigma_c, claim M'(0.272)>0): %s\n", !r5 ? "REJECTED (OK)" : "UNEXPECTED PASS!");
-        printf("  Sabotage 6  (claim N_{<+0.002}=0 on Kaup win): %s\n", !r6  ? "REJECTED (OK)" : "UNEXPECTED PASS!");
+        printf("  Sabotage 6  (claim N_{<+1/500}=0 on Kaup win): %s\n", !r6  ? "REJECTED (OK)" : "UNEXPECTED PASS!");
         if (r1a || r1b || r2 || r3 || r4 || r5 || r6) all_ok = 0;
     }
 

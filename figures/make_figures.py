@@ -221,7 +221,7 @@ def make_fig1(pts):
 
     # Right panel: certified turning-point window zoom using offset Delta = (sigma0 - 0.271038)*1e6
     s_L, s_R = 0.271038, 0.271078
-    M_max_lo, M_max_hi = 0.633000848, 0.633000874
+    M_max_lo, M_max_hi = 0.633000847, 0.633000875
     delta = np.linspace(-3.0, 43.0, 200)
     sz = s_L + delta * 1e-6
     sc_est = 0.2710584
@@ -284,17 +284,17 @@ def make_fig2(branch_rows):
     ax2.axvspan(0.271038, 0.271078, color="#d97706", alpha=0.25, zorder=2)
 
     ax1.scatter([0.271058], [0.0022], color="#d97706", edgecolor="black", s=30, zorder=5)
-    ax2.scatter([0.271058], [0.00188], color="#d97706", edgecolor="black", s=30, zorder=5)
+    ax2.scatter([0.271058], [0.00187], color="#d97706", edgecolor="black", s=30, zorder=5)
 
     ax1.annotate(
-        "Newtonian limit $\\varepsilon = 0$:\n$\\lambda_{\\min}(\\hat{R}+\\hat{K}) \\geq 0.4625$",
-        xy=(0.002, 0.4625), xytext=(0.015, 3.0),
+        "Newtonian limit $\\varepsilon = 0$:\n$\\lambda_{\\min}(\\hat{R}+\\hat{K}) \\geq 0.4624$",
+        xy=(0.002, 0.4624), xytext=(0.015, 3.0),
         arrowprops=dict(arrowstyle="->", color="#1e3a8a", lw=0.9, shrinkA=0, shrinkB=4),
         fontsize=8.0, color="#1e3a8a",
         bbox=dict(boxstyle="round,pad=0.22", fc="#eff6ff", ec="#3b82f6", lw=0.6)
     )
     ax1.annotate(
-        "Kaup window min $\\geq 0.0022$ ($\\Lambda = +0.002$)",
+        "Kaup window min $\\geq 0.0022$ ($\\Lambda = +1/500$)",
         xy=(0.271058, 0.0022), xytext=(0.130, 1.25),
         arrowprops=dict(arrowstyle="->", color="#92400e", lw=0.9, shrinkA=0, shrinkB=4),
         fontsize=7.9, color="#78350f", ha="center",
@@ -314,15 +314,15 @@ def make_fig2(branch_rows):
     ax2.set_xlabel("Central scalar amplitude $\\sigma_0 = \\varepsilon$")
     ax2.grid(True, which="both", alpha=0.22, lw=0.5)
     ax2.annotate(
-        "Newtonian slab $[0, 0.004]$:\n$\\lambda_{\\min}(\\hat{M}_{\\mathrm{tail}}) \\geq 0.00392$",
-        xy=(0.002, 0.00392), xytext=(0.025, 0.22),
+        "Newtonian slab $[0, 0.004]$:\n$\\lambda_{\\min}(\\hat{M}_{\\mathrm{tail}}) \\geq 0.00391$",
+        xy=(0.002, 0.00391), xytext=(0.025, 0.22),
         arrowprops=dict(arrowstyle="->", color="#1e3a8a", lw=0.9, shrinkA=0, shrinkB=4),
         fontsize=8.0, color="#1e3a8a",
         bbox=dict(boxstyle="round,pad=0.22", fc="#eff6ff", ec="#3b82f6", lw=0.6)
     )
     ax2.annotate(
-        "Kaup window min $\\geq 0.00188$",
-        xy=(0.271058, 0.00188), xytext=(0.255, 0.24),
+        "Kaup window min $\\geq 0.00187$",
+        xy=(0.271058, 0.00187), xytext=(0.255, 0.24),
         arrowprops=dict(arrowstyle="->", color="#92400e", lw=0.9, shrinkA=0, shrinkB=4),
         fontsize=8.0, color="#78350f", ha="center",
         bbox=dict(boxstyle="round,pad=0.22", fc="#fffbeb", ec="#d97706", lw=0.6)
@@ -344,8 +344,8 @@ def make_fig3(pts):
     ax1.add_patch(Rectangle((0.0, -0.0029), 40.0, 0.0009, fc="#0d9488", alpha=0.18, ec="none", zorder=1))
     ax1.add_patch(Rectangle((0.0, 0.0020), 40.0, 0.0009, fc="#d97706", alpha=0.18, ec="none", zorder=1))
 
-    ax1.axhline(-0.002, color="#0f766e", lw=1.6, ls="-", label="Certified $\\Lambda = -0.002$: $N_{<-0.002} = 0$", zorder=3)
-    ax1.axhline(+0.002, color="#b45309", lw=1.6, ls="-", label="Certified $\\Lambda = +0.002$: $N_{<+0.002} = 1$", zorder=3)
+    ax1.axhline(-0.002, color="#0f766e", lw=1.6, ls="-", label="Certified $\\Lambda = -1/500$: $N_{<-1/500} = 0$", zorder=3)
+    ax1.axhline(+0.002, color="#b45309", lw=1.6, ls="-", label="Certified $\\Lambda = +1/500$: $N_{<+1/500} = 1$", zorder=3)
     ax1.axhline(0.0, color="#6b7280", lw=0.9, ls="--", zorder=2)
 
     d_grid = np.linspace(0.0, 40.0, 100)
@@ -360,15 +360,15 @@ def make_fig3(pts):
         fontsize=8.2, color="#991b1b",
         bbox=dict(boxstyle="round,pad=0.2", fc="#fef2f2", ec="#ef4444", lw=0.6)
     )
-    ax1.text(20.0, 0.00242, "Higher spectrum $\\Omega_1^2 \\geq +0.002$", ha="center", va="center", fontsize=8.3, color="#92400e")
-    ax1.text(20.0, -0.00245, "Certified empty below $-0.002$", ha="center", va="center", fontsize=8.3, color="#115e59")
+    ax1.text(20.0, 0.00242, "Higher spectrum $\\Omega_1^2 > +1/500$", ha="center", va="center", fontsize=8.3, color="#92400e")
+    ax1.text(20.0, -0.00245, "Certified empty below $-1/500$", ha="center", va="center", fontsize=8.3, color="#115e59")
 
     ax1.set_xlim(0.0, 40.0)
     ax1.set_xticks([0, 10, 20, 30, 40])
     ax1.set_ylim(-0.0029, 0.0029)
     ax1.set_xlabel("$(\\sigma_0 - \\sigma_L) \\times 10^6$ across $[0.271038, 0.271078]$")
     ax1.set_ylabel("Spectral parameter $\\Lambda$ / $\\Omega_0^2$")
-    ax1.set_title("(a) 40-slice spectral isolation ($\\Omega_0^2 \\in (-0.002, +0.002)$)")
+    ax1.set_title("(a) 40-slice spectral isolation ($\\Omega_0^2 \\in (-1/500, +1/500)$)")
     ax1.ticklabel_format(axis="both", style="plain", useOffset=False)
     ax1.grid(True, alpha=0.25, lw=0.6)
     ax1.legend(loc="lower left", bbox_to_anchor=(0.01, 0.16), frameon=True, framealpha=0.94, fontsize=7.6)
@@ -382,9 +382,9 @@ def make_fig3(pts):
     ax2.errorbar(xs_sup, ys_mid, yerr=ys_err, fmt="s", color="#b91c1c", ecolor="#7f1d1d",
                  capsize=4, markersize=6, label="Certified $\\Lambda=0$ conjugate point $r_z(\\sigma_0)$", zorder=4)
     ax2.axvspan(0.271038, 0.271078, color="#d97706", alpha=0.22, zorder=2)
-    ax2.errorbar([0.271058], [9.64065], yerr=[[9.64065 - 9.5625], [9.7188 - 9.64065]],
+    ax2.errorbar([0.271058], [9.640625], yerr=[[9.640625 - 9.5625], [9.71875 - 9.640625]],
                  fmt="o", color="#b45309", ecolor="#b45309", capsize=4, markersize=4.5, zorder=3,
-                 label="Kaup window $\\Lambda=+0.002$ ($r_z \\in [9.56, 9.72]$)")
+                 label="Kaup window $\\Lambda=+1/500$ ($r_z \\in [9.5625, 9.71875]$)")
     ax2.axvline(0.271058, color="#059669", lw=1.1, ls="--", label="Kaup turning point $\\sigma_c$", zorder=2)
 
     for p in sup:

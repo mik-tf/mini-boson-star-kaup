@@ -1,32 +1,47 @@
 === MINI-BOSON STAR RADIAL STABILITY ACROSS THE KAUP MASS ===
-Arithmetic: binary64 MXCSR RC=+inf, zero-libm, zero-FMA, zero-hwsqrt, zero-x87
+Arithmetic: binary64 MXCSR RC=+inf (FTZ=0, DAZ=0), zero-libm, zero-FMA, zero-hwsqrt, zero-x87
 
 [1] CERTIFIED BACKGROUNDS & EXACT RADIAL MODE COUNTS (7 AMPLITUDES)
-  sigma0=0.200 (R*=22): PASS | modes=0 | M=[0.620882222, 0.620882445] | w0=[0.88420511, 0.88420513] | r_z=none | eig(R+K)>=0.0273 eig(Mtail)>=0.00060
-  sigma0=0.250 (R*=20): PASS | modes=0 | M=[0.632078206, 0.632078360] | w0=[0.86176966, 0.86176968] | r_z=none | eig(R+K)>=0.0418 eig(Mtail)>=0.00438
-  sigma0=0.270 (R*=20): PASS | modes=0 | M=[0.632998583, 0.632998662] | w0=[0.85347657, 0.85347658] | r_z=none | eig(R+K)>=0.0336 eig(Mtail)>=0.00645
-  sigma0=0.271 (R*=20): PASS | modes=0 | M=[0.633000788, 0.633000865] | w0=[0.85307201, 0.85307202] | r_z=none | eig(R+K)>=0.0013 eig(Mtail)>=0.00655
-  sigma0=0.272 (R*=20): PASS | modes=1 | M=[0.632999057, 0.632999132] | w0=[0.85266841, 0.85266842] | r_z=[14.4688, 14.5312] | eig(R+K)>=0.0342 eig(Mtail)>=0.00666
-  sigma0=0.300 (R*=18): PASS | modes=1 | M=[0.631468527, 0.631468713] | w0=[0.84175546, 0.84175548] | r_z=[9.3750, 9.4062] | eig(R+K)>=0.0621 eig(Mtail)>=0.00796
-  sigma0=0.350 (R*=16): PASS | modes=1 | M=[0.622867046, 0.622867411] | w0=[0.82411629, 0.82411633] | r_z=[7.1250, 7.1562] | eig(R+K)>=0.0831 eig(Mtail)>=0.01084
+  sigma0=0.200 (R*=22): PASS | modes=0 | M=[0.620882222, 0.620882446] | w0=[0.88420511, 0.88420514] | r_z=none | eig(R+K)>=0.0272 eig(Mtail)>=0.00060
+    hex: wt=[0x1.29f73176d1dc4p+0, 0x1.29f73176fdd74p+0] | M=[0x1.3de446501781p-1, 0x1.3de44dc83a252p-1] | w0=[0x1.c4b6884bad309p-1, 0x1.c4b688f12331fp-1] | eig(R+K)>=0x1.becbefdcda0d3p-6 eig(Mtail)>=0x1.3cd9d328a7a14p-11
+  sigma0=0.250 (R*=20): PASS | modes=0 | M=[0.632078206, 0.632078360] | w0=[0.86176966, 0.86176968] | r_z=none | eig(R+K)>=0.0417 eig(Mtail)>=0.00438
+    hex: wt=[0x1.37df755c550cap+0, 0x1.37df755c8107ap+0] | M=[0x1.439fc130c6676p-1, 0x1.439fc6545b6dbp-1] | w0=[0x1.b939df776132ep-1, 0x1.b939dff5e1628p-1] | eig(R+K)>=0x1.5612dad8b4dcep-5 eig(Mtail)>=0x1.1f0ddfb3e3dc9p-8
+  sigma0=0.270 (R*=20): PASS | modes=0 | M=[0.632998582, 0.632998662] | w0=[0.85347656, 0.85347658] | r_z=none | eig(R+K)>=0.0335 eig(Mtail)>=0.00644
+    hex: wt=[0x1.3dec7c10bf00ep+0, 0x1.3dec7c10eafbep+0] | M=[0x1.441863e4de26p-1, 0x1.4418668e213e9p-1] | w0=[0x1.b4fae1707ee6bp-1, 0x1.b4fae1b68aa08p-1] | eig(R+K)>=0x1.131fec7f1db4bp-5 eig(Mtail)>=0x1.a6b3d2dd4839cp-8
+  sigma0=0.271 (R*=20): PASS | modes=0 | M=[0.633000788, 0.633000866] | w0=[0.85307201, 0.85307202] | r_z=none | eig(R+K)>=0.0012 eig(Mtail)>=0.00655
+    hex: wt=[0x1.3e3bf16457838p+0, 0x1.3e3bf164837e8p+0] | M=[0x1.4418ade8c215cp-1, 0x1.4418b07dde3b3p-1] | w0=[0x1.b4c5dac42ed9fp-1, 0x1.b4c5db0872e82p-1] | eig(R+K)>=0x1.4842802b8b806p-10 eig(Mtail)>=0x1.ad6f317061d5dp-8
+  sigma0=0.272 (R*=20): PASS | modes=1 | M=[0.632999057, 0.632999132] | w0=[0.85266841, 0.85266843] | r_z=[14.46875, 14.53125] | eig(R+K)>=0.0342 eig(Mtail)>=0.00665
+    hex: wt=[0x1.3e8b98b92df7p+0, 0x1.3e8b98b959f2p+0] | M=[0x1.441873d136c02p-1, 0x1.44187652f5e3ap-1] | w0=[0x1.b490f4435d9b2p-1, 0x1.b490f485ec5ddp-1] | r_z=[0x1.cfp+3, 0x1.d1p+3] | eig(R+K)>=0x1.187c2e77e126dp-5 eig(Mtail)>=0x1.b428ff84994e3p-8
+  sigma0=0.300 (R*=18): PASS | modes=1 | M=[0.631468526, 0.631468713] | w0=[0.84175546, 0.84175549] | r_z=[9.37500, 9.40625] | eig(R+K)>=0.0621 eig(Mtail)>=0.00796
+    hex: wt=[0x1.4793a139c1174p+0, 0x1.4793a139ed124p+0] | M=[0x1.434fd7be71079p-1, 0x1.434fddfa6a484p-1] | w0=[0x1.aefa9271b303ep-1, 0x1.aefa9316e0f22p-1] | r_z=[0x1.2cp+3, 0x1.2dp+3] | eig(R+K)>=0x1.fcd5838ad5d75p-5 eig(Mtail)>=0x1.04f7ebdff5377p-7
+  sigma0=0.350 (R*=16): PASS | modes=1 | M=[0.622867046, 0.622867410] | w0=[0.82411629, 0.82411634] | r_z=[7.12500, 7.15625] | eig(R+K)>=0.0831 eig(Mtail)>=0.01084
+    hex: wt=[0x1.595ddfe5cb974p+0, 0x1.595ddfe5f7924p+0] | M=[0x1.3ee86df2e4648p-1, 0x1.3ee87a244dd36p-1] | w0=[0x1.a5f2920816d94p-1, 0x1.a5f293631002fp-1] | r_z=[0x1.c8p+2, 0x1.cap+2] | eig(R+K)>=0x1.54767694540bap-4 eig(Mtail)>=0x1.634b6973ceea4p-7
 
 [2] CERTIFIED KAUP TURNING POINT sigma_c (SIMPLE ZERO OF dM/dsigma_0, M'' < 0)
-  sigma_L=0.271038 (R*=22): PASS (>0) | M'=[+3.299172e-05, +1.394003e-04] | M''=[-5.5005, -2.3718] | w0'=[-0.4040, -0.4040]
-  sigma_R=0.271078 (R*=22): PASS (<0) | M'=[-1.240027e-04, -1.844524e-05] | M''=[-5.5020, -2.3679] | w0'=[-0.4040, -0.4040]
+  sigma_L=0.271038 (R*=22): PASS (>0) | M'=[+3.299166e-05, +1.394004e-04] | M''=[-5.5006, -2.3718] | w0'=[-0.4041, -0.4040]
+    hex: wt=[0x1.3e3ef75908c5fp+0, 0x1.3e3ef7591ec37p+0] | M'=[0x1.14c10d72a2846p-15, 0x1.2457fb9099fa3p-13] | M''=[-0x1.6008c0d91fa52p+2, -0x1.2f973715eada8p+1] | w0'=[-0x1.9dbea9a3e5649p-2, -0x1.9dbb8ef11e337p-2]
+  sigma_R=0.271078 (R*=22): PASS (<0) | M'=[-1.240028e-04, -1.844520e-05] | M''=[-5.5021, -2.3678] | w0'=[-0.4041, -0.4039]
+    hex: wt=[0x1.3e42261db0adap+0, 0x1.3e42261dc6ab2p+0] | M'=[-0x1.040d775542564p-13, -0x1.35759217259c2p-16] | M''=[-0x1.60212d051b912p+2, -0x1.2f163462fc447p+1] | w0'=[-0x1.9db497fa6e201p-2, -0x1.9db18228551d9p-2]
   80-subinterval MVT cover of [0.271038, 0.271078]: PASS
-    Certified M''(sigma) on [0.271038, 0.271078] subset [-7.0180, -0.8114] < 0
-    Certified w0'(sigma) on [0.271038, 0.271078] subset [-0.4045, -0.4036] < 0
-    Certified exterior funnel on [0.271038, 0.271078]: w0 in [0.85303998, 0.85305717] | kappa in [0.52181746, 0.52184556] | k_dec >= 0.517759 | 1.5*k_dec >= 0.776638 > kappa_lo <= 0.521896: PASS
+    Certified M''(sigma) on [0.271038, 0.271078] subset [-7.0180, -0.8113] < 0 | hex=[-0x1.c1268bb55c349p+2, -0x1.9f698ca4cd7p-1]
+    Certified w0'(sigma) on [0.271038, 0.271078] subset [-0.4045, -0.4036] < 0 | hex=[-0x1.9e2a3c340bd2p-2, -0x1.9d4b4824c796bp-2]
+    Certified exterior funnel on [0.271038, 0.271078]: w0 in [0.85303998, 0.85305718] | kappa in [0.52181745, 0.52184557] | k_dec >= 0.517758 | 1.5*k_dec >= 0.776638 > kappa_lo <= 0.521896: PASS
+      hex: w0=[0x1.b4c1a812cae58p-1, 0x1.b4c3e8e195f4cp-1] | kappa=[0x1.0b2ba873854b8p-1, 0x1.0b2f575ee3f98p-1] | k_dec>=0x1.0917b479f8e89p-1 1.5*k_dec>=0x1.8da38eb6f55cdp-1 kappa_lo<=0x1.0b35e6p-1
     Certified phi_w non-decay on all 80 subintervals: PASS (0 in spec(L(sigma)) <=> sigma = sigma_c)
     => UNIQUE simple zero sigma_c in [0.271038, 0.271078]
-    => Certified Kaup mass M_max = M(sigma_c) in [0.633000848, 0.633000874]
+    => Certified Kaup mass M_max = M(sigma_c) in [0.633000847, 0.633000875] | hex=[0x1.4418afe6081dfp-1, 0x1.4418b0ca788a9p-1]
     => Transverse slope d(Om_0^2)/dsigma(sigma_c) = -M''*w0'/(H_inf*w0*||v0||_W^2) < 0
 
-[2b] CERTIFIED SPECTRAL ISOLATION ON KAUP WINDOW [0.271038, 0.271078]
-  40-subinterval MVT cover of [0.271038, 0.271078] (R*=18): PASS
-    Lambda = -0.002: N_{<-0.002}(sigma) = 0 | min eig(R+K)>=0.0248 min eig(Mtail)>=0.00643
-    Lambda = +0.002: N_{<+0.002}(sigma) = 1 | min eig(R+K)>=0.0022 min eig(Mtail)>=0.00188 | r_z in [9.5625, 9.7188]
-    => UNIQUE simple isolated eigenvalue Om_0^2(sigma) in (-0.002, +0.002), Om_1^2 >= +0.002
+[2b] CERTIFIED SPECTRAL ISOLATION ON KAUP WINDOW [0.271038, 0.271078] (EXACT +/- 1/500)
+  40-subinterval MVT cover of [0.271038, 0.271078] (R*=18, Lambda=+/-1/500): PASS
+    Lambda = -1/500: N_{<-1/500}(sigma) = 0 | min eig(R+K)>=0.0248 min eig(Mtail)>=0.00642 | hex: eig(R+K)>=0x1.966674fef1e39p-6 eig(Mtail)>=0x1.a53bf41f74df7p-8
+    Lambda = +1/500: N_{<+1/500}(sigma) = 1 | min eig(R+K)>=0.0022 min eig(Mtail)>=0.00187 | r_z in [9.56250, 9.71875] | hex: eig(R+K)>=0x1.21645502c73b5p-9 eig(Mtail)>=0x1.ebdeed0598472p-10 r_z=[0x1.32p+3, 0x1.37p+3]
+    => Strict gluing & tail positivity exclude +/-1/500 from spec(L(sigma)): Om_0^2 in (-1/500, +1/500), Om_1^2 > +1/500
+
+[2c] CERTIFIED BRANCH IDENTITY & OVERLAPPING BRACKET CONTINUATION (R*=18, 19, 22)
+  R*=18 (40 slices) subset R*=19 (80 slices) + funnel egress: PASS
+  79 internal boundaries glued via W_18 subset W_{19,j} cap W_{19,j+1}: PASS
+  R*=22 (sigma_L, sigma_R) == R*=19 via common R*=19 bridge + egress: PASS
 
 [3] SABOTAGE TESTS (ALL MUST REJECT)
   Sabotage 1a (claim 0 modes at sigma0=0.30):    REJECTED (OK)
@@ -35,6 +50,6 @@ Arithmetic: binary64 MXCSR RC=+inf, zero-libm, zero-FMA, zero-hwsqrt, zero-x87
   Sabotage 3  (shift w_tilde by +1e-3):          REJECTED (OK)
   Sabotage 4  (break self-adjoint V12 by 1.05):  REJECTED (OK)
   Sabotage 5  (shifted sigma_c, claim M'(0.272)>0): REJECTED (OK)
-  Sabotage 6  (claim N_{<+0.002}=0 on Kaup win): REJECTED (OK)
+  Sabotage 6  (claim N_{<+1/500}=0 on Kaup win): REJECTED (OK)
 
 ALL CHECKS PASSED
