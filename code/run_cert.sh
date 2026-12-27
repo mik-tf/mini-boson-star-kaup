@@ -39,8 +39,8 @@ cmp build/kaup_O2.txt build/kaup_ubsan.txt
 tail -n 1 build/kaup_O2.txt | grep -qx 'ALL CHECKS PASSED'
 cp build/kaup_O2.txt ../results/results_cert.txt
 
-# 2. Run continuous global branch certifier across SHARDS deterministic shards (-O2, -O0, and UBSan spot)
-for O in O2 O0; do
+# 2. Run continuous global branch certifier across SHARDS deterministic shards (-O2, -O0, and UBSan)
+for O in O2 O0 ubsan; do
   pids=()
   for ((k=0; k<SHARDS; k++)); do
     ./build/cert_branch_$O --shard "$k" "$SHARDS" > "build/branch_${O}_s${k}.txt" &
@@ -54,12 +54,15 @@ for O in O2 O0; do
     tail -n 1 "build/branch_${O}_s${k}.txt" | grep -qx 'SHARD PASSED'
     cat "build/branch_${O}_s${k}.txt" >> "build/branch_${O}.txt"
   done
-  [ "$(grep -c 'task\[[0-9]\{3\}\].*: PASS' "build/branch_${O}.txt")" -eq 112 ]
-  [ "$(grep -c 'task\[[0-9]\{3\}\].*sub-Kaup.*: PASS' "build/branch_${O}.txt")" -eq 74 ]
-  [ "$(grep -c 'task\[[0-9]\{3\}\].*super-Kaup.*: PASS' "build/branch_${O}.txt")" -eq 38 ]
+  [ "$(grep -c '^  task\[[0-9]\{3\}\].*: PASS' "build/branch_${O}.txt")" -eq 112 ]
+  [ "$(grep -c '^  task\[[0-9]\{3\}\].*sub-Kaup.*: PASS' "build/branch_${O}.txt")" -eq 74 ]
+  [ "$(grep -c '^  task\[[0-9]\{3\}\].*super-Kaup.*: PASS' "build/branch_${O}.txt")" -eq 38 ]
+  grep -q 'sigma0=0.250000 canonical bracket == task\[062\] left & right covering leaves: PASS' "build/branch_${O}.txt"
+  grep -q 'sigma0=0.350000 canonical bracket == task\[099\] left & right covering leaves: PASS' "build/branch_${O}.txt"
 done
 
 cmp build/branch_O0.txt build/branch_O2.txt
+cmp build/branch_O2.txt build/branch_ubsan.txt
 cp build/branch_O2.txt ../results/results_branch_cert.txt
 
 ./build/cert_branch_O2 --shard 0 112 > build/branch_s0.txt
@@ -81,7 +84,7 @@ count() { objdump -d --no-show-raw-insn "$1" | awk -F'\t' 'NF>=2 {print $2}' | g
   echo "flags: $FLAGS"
   echo "ubsan_flags: $UBFLAGS"
   echo "shards: $SHARDS"
-  echo "-O0 == -O2 == UBSan (byte-identical SHA-256) on mbs_kaup_cert and mbs_branch_cert (112 tasks: 74 sub-Kaup + 38 super-Kaup)"
+  echo "-O0 == -O2 == UBSan (byte-identical SHA-256 across all 8 shards / 112 tasks) on mbs_kaup_cert and mbs_branch_cert (74 sub-Kaup + 38 super-Kaup)"
   for name in kaup branch; do
     for O in O0 O2; do
       b="build/cert_${name}_${O}"

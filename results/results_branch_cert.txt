@@ -73,6 +73,7 @@ SHARD PASSED
   task[083] [0.284000, 0.288000] (super-Kaup, modes=1, X*=8.0): PASS | leaves=40 | min eig(R+K)>=0.2822 min eig(Mtail)>=0.04808 | hex: eig(R+K)>=0x1.2106f67d83e16p-2 eig(Mtail)>=0x1.89e6a7da09c06p-5
   task[091] [0.316000, 0.320000] (super-Kaup, modes=1, X*=7.5): PASS | leaves=41 | min eig(R+K)>=0.4172 min eig(Mtail)>=0.04658 | hex: eig(R+K)>=0x1.ab3b0f5721d06p-2 eig(Mtail)>=0x1.7d9702aff2ff6p-5
   task[099] [0.348000, 0.352000] (super-Kaup, modes=1, X*=7.5): PASS | leaves=40 | min eig(R+K)>=0.3902 min eig(Mtail)>=0.04909 | hex: eig(R+K)>=0x1.8f950e3f06f5ap-2 eig(Mtail)>=0x1.922c0c2100c67p-5
+    [INTERIOR-BRIDGE] sigma0=0.350000 canonical bracket == task[099] left & right covering leaves: PASS
   task[107] [0.380000, 0.384000] (super-Kaup, modes=1, X*=7.5): PASS | leaves=40 | min eig(R+K)>=0.3549 min eig(Mtail)>=0.05148 | hex: eig(R+K)>=0x1.6b773dc99f085p-2 eig(Mtail)>=0x1.a5cd6234afc7dp-5
 
 SHARD PASSED
@@ -119,6 +120,7 @@ SHARD PASSED
   task[046] [0.184000, 0.188000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.3957 min eig(Mtail)>=0.02917 | hex: eig(R+K)>=0x1.953353864c9d6p-2 eig(Mtail)>=0x1.ddf237dcbc0edp-6
   task[054] [0.216000, 0.220000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.3139 min eig(Mtail)>=0.03300 | hex: eig(R+K)>=0x1.4178050449cf6p-2 eig(Mtail)>=0x1.0e66b5e295dcbp-5
   task[062] [0.248000, 0.252000] (sub-Kaup  , modes=0, X*=7.5): PASS | leaves=20 | min eig(R+K)>=0.1765 min eig(Mtail)>=0.03631 | hex: eig(R+K)>=0x1.699d6cd8e9803p-3 eig(Mtail)>=0x1.2984678315d16p-5
+    [INTERIOR-BRIDGE] sigma0=0.250000 canonical bracket == task[062] left & right covering leaves: PASS
   task[070] [0.270500, 0.270800] (sub-Kaup  , modes=0, X*=9.0): PASS | leaves=12 | min eig(R+K)>=0.2575 min eig(Mtail)>=0.05795 | hex: eig(R+K)>=0x1.07b3816956683p-2 eig(Mtail)>=0x1.dac53f1e1c53p-5
   task[078] [0.271500, 0.272000] (super-Kaup, modes=1, X*=9.0): PASS | leaves=24 | min eig(R+K)>=0.4439 min eig(Mtail)>=0.05804 | hex: eig(R+K)>=0x1.c6956f688cb16p-2 eig(Mtail)>=0x1.db806f565919p-5
   task[086] [0.296000, 0.300000] (super-Kaup, modes=1, X*=8.0): PASS | leaves=40 | min eig(R+K)>=0.2465 min eig(Mtail)>=0.04906 | hex: eig(R+K)>=0x1.f8d906c5d1a3cp-3 eig(Mtail)>=0x1.91e8ce4d59d12p-5

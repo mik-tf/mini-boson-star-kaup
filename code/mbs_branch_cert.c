@@ -4271,6 +4271,7 @@ int main(int argc, char **argv) {
         CoverStats st = { 0, 0, 1e100, 1e100 };
         LeafEnd prev_end, cur_first, cur_last, task_first, task_last;
         int ok = 1, s_idx;
+        int hit_interior_250 = 0, hit_interior_350 = 0;
         int64_t span_p = tasks[i].p_hi - tasks[i].p_lo;
         int64_t den_s  = tasks[i].den * (int64_t)tasks[i].init_n;
         int64_t base_p = tasks[i].p_lo * (int64_t)tasks[i].init_n;
@@ -4284,12 +4285,25 @@ int main(int argc, char **argv) {
             if (s_idx == 0) {
                 task_first = cur_first;
             } else {
-                if (!verify_rseam_point(irat(a_p, den_s), &prev_end, &cur_first)) { ok = 0; break; }
+                I ep_seam = irat(a_p, den_s);
+                if (!verify_rseam_point(ep_seam, &prev_end, &cur_first)) { ok = 0; break; }
                 st.n_seams++;
+                /* Interior Table-1 amplitudes (0.250 in task 062, 0.350 in task 099):
+                 * link canonical bracket directly to BOTH actual covering leaves! */
+                if (a_p * 1000LL == 250LL * den_s || a_p * 1000LL == 350LL * den_s) {
+                    double dg_c = canonical_dg_at(imid(ep_seam));
+                    if (!verify_rcan_bridge(ep_seam, &prev_end, 7.5, dg_c) ||
+                        !verify_rcan_bridge(ep_seam, &cur_first, 7.5, dg_c)) {
+                        ok = 0; break;
+                    }
+                    if (a_p * 1000LL == 250LL * den_s) hit_interior_250 = 1;
+                    if (a_p * 1000LL == 350LL * den_s) hit_interior_350 = 1;
+                }
             }
             prev_end = cur_last;
             task_last = cur_last;
         }
+        if (ok && ((i == 62 && !hit_interior_250) || (i == 99 && !hit_interior_350))) ok = 0;
         /* Shard-independent canonical endpoint bridge at BOTH task endpoints (glues all 110 inter-task
          * boundaries across shards via transitivity through the unique canonical bracket at X_can = 7.5!) */
         if (ok) {
@@ -4320,6 +4334,12 @@ int main(int argc, char **argv) {
             printf(" min eig(Mtail)>=");
             print_dec_dir(st.min_mt, 5, 0);
             printf(" | hex: eig(R+K)>=%a eig(Mtail)>=%a\n", st.min_rk, st.min_mt);
+            if (hit_interior_250) {
+                printf("    [INTERIOR-BRIDGE] sigma0=0.250000 canonical bracket == task[062] left & right covering leaves: PASS\n");
+            }
+            if (hit_interior_350) {
+                printf("    [INTERIOR-BRIDGE] sigma0=0.350000 canonical bracket == task[099] left & right covering leaves: PASS\n");
+            }
         } else {
             printf("\n");
             all_ok = 0;

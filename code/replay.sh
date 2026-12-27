@@ -58,7 +58,7 @@ if [ "$MODE" = "branch" ]; then
     tail -n 1 "$OUT_DIR/branch_O2_s${k}.txt" | grep -qx 'SHARD PASSED'
     cat "$OUT_DIR/branch_O2_s${k}.txt" >> "$OUT_DIR/results_branch_cert.txt"
   done
-  [ "$(grep -c 'task\[[0-9]\{3\}\].*: PASS' "$OUT_DIR/results_branch_cert.txt")" -eq 112 ]
+  [ "$(grep -c '^  task\[[0-9]\{3\}\].*: PASS' "$OUT_DIR/results_branch_cert.txt")" -eq 112 ]
   exit 0
 fi
 

@@ -56,7 +56,7 @@
   PASS [puls_coeffs V22]: residual = 0
   PASS [Green bracket momentum vs derivative+2u^TQw]: residual = 0
   PASS [Green identity u^T Lw - (Lu)^T w + d/dr(bracket)]: residual = 0
-  PASS [Asymptotic Om=i*gam dispersion == KG factors]: residual = 0
+  PASS [Asymptotic Om=i*gam dispersion == KG factors (with H_inf)]: residual = 0
 
 [3] 5-Component Plucker Compound ODEs and Rho-Funnel Factorization
   PASS [Plucker s_symp' = d(y2 + y5)]: residual = 0

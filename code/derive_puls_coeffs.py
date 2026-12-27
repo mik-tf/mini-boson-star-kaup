@@ -485,18 +485,22 @@ def main():
     assert_zero("Green bracket momentum vs derivative+2u^TQw", br_mom - br_der)
     assert_zero("Green identity u^T Lw - (Lu)^T w + d/dr(bracket)", (u_g.T * Lw_g - Lu_g.T * w_g)[0, 0] + sp.diff(br_der, r))
 
-    # Asymptotic Omega = i*gamma dispersion relation (confirms Re(mu) > kappa for Om^2 < 0)
-    mu_d, w0_d, gam_d, kap_d = sp.symbols("mu_d w0_d gam_d kap_d", positive=True)
-    # Asymptotic system (r -> inf, H -> H_inf, q -> w0, Om = i*gam_d in physical frequency):
-    #   v'' + 2 Q_0 v' - V_0 v = gam^2 v, where Q_0 = [[0, w0],[-w0, 0]],
+    # Asymptotic coordinate Omega = i*gamma dispersion relation (confirms Re(mu) > sqrt(kap^2 + (gamma*H_inf)^2) > kappa)
+    mu_d, w0_d, gam_d, Hinf_d, kap_d = sp.symbols("mu_d w0_d gam_d Hinf_d kap_d", positive=True)
+    # Asymptotic system (r -> inf, H -> H_inf, q -> w0 = wt*H_inf, coordinate Omega = i*gam_d -> -Om^2 H_inf^2 = (gam_d*H_inf)^2):
+    #   v'' + 2 Q_0 v' - V_0 v = (gam_d * H_inf)^2 v, where Q_0 = [[0, w0],[-w0, 0]],
     #   V_0 = [[1 + 3*w0^2, 2*w0*kap], [2*w0*kap, 1 - w0^2]]
+    gam_phys = gam_d * Hinf_d
     M_disp = sp.Matrix([
-        [mu_d**2 - (1 + 3 * w0_d**2) - gam_d**2, -2 * w0_d * mu_d - 2 * w0_d * kap_d],
-        [2 * w0_d * mu_d - 2 * w0_d * kap_d, mu_d**2 - (1 - w0_d**2) - gam_d**2],
+        [mu_d**2 - (1 + 3 * w0_d**2) - gam_phys**2, -2 * w0_d * mu_d - 2 * w0_d * kap_d],
+        [2 * w0_d * mu_d - 2 * w0_d * kap_d, mu_d**2 - (1 - w0_d**2) - gam_phys**2],
     ])
     disp_det = sp.expand(M_disp.det().subs(kap_d**2, 1 - w0_d**2))
-    disp_kg = sp.expand((mu_d**2 - (1 - (w0_d + sp.I * gam_d) ** 2)) * (mu_d**2 - (1 - (w0_d - sp.I * gam_d) ** 2)))
-    assert_zero("Asymptotic Om=i*gam dispersion == KG factors", disp_det - disp_kg)
+    disp_kg = sp.expand(
+        (mu_d**2 - (1 - (w0_d + sp.I * gam_phys) ** 2))
+        * (mu_d**2 - (1 - (w0_d - sp.I * gam_phys) ** 2))
+    )
+    assert_zero("Asymptotic Om=i*gam dispersion == KG factors (with H_inf)", disp_det - disp_kg)
 
     # ------------------------------------------------------------------
     # [3] 5-Component Plucker System and Rho-Funnel Factorization
@@ -725,8 +729,9 @@ def main():
 
     # Turning-point Wronskian asymptotic limit as R -> inf at sigma_c (M' = 0, M'' = M2, w0' = w1)
     # Using the exact Green bracket u^T w' - u'^T w + 2 u^T Q w (with u = v_0, w = dot{v}^{stat}),
-    # where the leading terms and ODE-derived derivatives (without differentiating O(.) remainders)
-    # yield O(R^{-1} log R) remainder after multiplying by dot{v}_2 * phi = M2 / (w0 * sqrt(H_inf) * R) * (1 + O(1/R)).
+    # where m1'/phi^2 and m1/phi^2 are matched through r^3, r^2*log(r), r^2 with O(r*log(r)) remainder,
+    # giving O(log(r)) remainder in v2/phi and ODE-derived v2'/phi after dividing by r,
+    # and O(R^{-1} log R) remainder after multiplying by dot{v}_2 * phi = M2 / (w0 * sqrt(H_inf) * R) * (1 + O(1/R)).
     M_tp, w0_tp, kap_tp, Hinf_tp = sp.symbols("M_tp w0_tp kap_tp Hinf_tp", positive=True)
     M2_tp, w1_tp, L0_tp = sp.symbols("M2_tp w1_tp L0_tp", real=True)
     c1_tp = -1 + M_tp * (2 * w0_tp**2 - 1) / kap_tp
