@@ -3258,6 +3258,7 @@ static int verify_rfunnel_egress_with_tail(const RTailCert *target_F, const RTai
     I dtil_den, dtil_hi, dtil, w_eff, eps2, Mh2, xf2_box;
     if (!(ilo(source_tail->kap_hat) > target_F->khi_f && ihi(source_tail->kap_hat) < target_F->klo_f)) return 0;
     if (!(X_check >= source_tail->X_star)) return 0;
+    if (!(ilo(imul(ipt(2.0), imul(ipt(source_tail->kdec), ipt(source_tail->X_star)))) > 1.0)) return 0;
     dtil_den = isub(one, imul(eps_iv, ipt(source_tail->dhat_tail)));
     if (!ipos(dtil_den)) return 0;
     dtil_hi = idiv(ipt(source_tail->dhat_tail), dtil_den);
@@ -3500,8 +3501,8 @@ static int certify_rbg_point_shoot(I eps_pt, double g_lo, double g_hi, double X_
 
         if (!(ilo(imul(ipt(kdec), ipt(X_star))) > 1.0)) return 0;
         if (!(ilo(imul(ipt(2.0), imul(ipt(kdec), ipt(X_star)))) > 3.0)) return 0;
-        if (!(ilo(idiv(iscale(Mh_iv, 2.0), isq(ipt(X_star)))) >
-              ihi(imul(eps_pt, imul(ipt(X_star), isq(ipt(f_max))))))) return 0;
+        if (!(ilo(iscale(Mh_iv, 2.0)) >
+              ihi(imul(imul(ipt(X_star), isq(ipt(X_star))), isq(ipt(f_max)))))) return 0;
         if (!verify_rfunnel_egress_with_tail(tc_out, tc_out, X_star)) return 0;
 
         /* FIRST-EXIT point shooting at g_lo (exits above) and g_hi (exits below) */
@@ -3753,7 +3754,7 @@ static __attribute__((noinline)) int certify_rescaled_subinterval(I eps_iv, doub
         }
 
         /* Verify rescaled rho-funnel strict exit across 32 contiguous u-subintervals on [0, 1/X*]
-         * and finite-resident-prefix conditions: kdec*X* > 1, 2*kdec*X* > 3, 2*M_hat/X*^2 > eps*X**f_max^2 */
+         * and finite-resident-prefix conditions: kdec*X* > 1, 2*kdec*X* > 3, 2*M_hat > X*^3 * f_max^2 */
         {
             int nu_sub = 32, j;
             double u_grid[33];
@@ -3767,8 +3768,8 @@ static __attribute__((noinline)) int certify_rescaled_subinterval(I eps_iv, doub
             xf2_box = iiv(0.0, ihi(imul(ipt(X_star), isq(ipt(f_max)))));
             if (!(ilo(imul(ipt(kdec), ipt(X_star))) > 1.0)) return 0;
             if (!(ilo(imul(ipt(2.0), imul(ipt(kdec), ipt(X_star)))) > 3.0)) return 0;
-            if (!(ilo(idiv(iscale(Mh_iv, 2.0), isq(ipt(X_star)))) >
-                  ihi(imul(eps_iv, imul(ipt(X_star), isq(ipt(f_max))))))) return 0;
+            if (!(ilo(iscale(Mh_iv, 2.0)) >
+                  ihi(imul(imul(ipt(X_star), isq(ipt(X_star))), isq(ipt(f_max)))))) return 0;
 
             u_grid[0] = 0.0;
             for (j = 1; j < nu_sub; j++) {
@@ -4015,14 +4016,23 @@ static double canonical_dg_at(double eps) {
 }
 
 /* Verify that an unrescaled Kaup point bracket [wt_lo, wt_hi] at sigma0 = p/q (certified in
- * mbs_kaup_cert.c at R_kaup) identifies the EXACT SAME unique solution as the rescaled branch cover!
+ * mbs_kaup_cert.c at R_kaup with unscaled source-funnel bounds kdec_kaup, rho_abs_kaup, and
+ * [kap_lo_kaup, kap_hi_kaup]) identifies the EXACT SAME unique funnel-resident solution as the
+ * rescaled branch cover!
  * Uses: (1) gam_k = (wt^2-1)/s0 subset G_can(s0) subset G_branch(s0);
  *       (2) canonical point shooting at X_can = 7.5 + funnel egress into branch leaf;
- *       (3) direct residence of gam_k in F_can on [7.5, X_kaup] + egress on [X_kaup, inf)! */
+ *       (3) direct residence of gam_k in F_can on [7.5, X_hi_g] (X_hi_g >= sqrt(s0)*R_kaup) +
+ *           strict F_can egress on [X_hi_g, inf) using INDEPENDENT source-funnel bounds
+ *           kdec_src = lo(kdec_kaup/sqrt(s0)), rho_abs_src = hi(rho_abs_kaup/sqrt(s0)), and
+ *           kap_hat_src = [kap_lo_kaup, kap_hi_kaup]/sqrt(s0) carried through x = sqrt(s0)*r! */
 static int verify_kaup_to_rescaled_bridge(int64_t num, int64_t den,
                                           double wt_mid, double eps_w,
-                                          double R_kaup, double X_star_task) {
+                                          double R_kaup,
+                                          double kdec_kaup, double rho_abs_kaup,
+                                          double kap_lo_kaup, double kap_hi_kaup,
+                                          double X_star_task) {
     I s0 = irat(num, den), one = ipt(1.0);
+    I sqrt_s0 = isqrt(s0);
     double wt_lo = ilo(isub(ipt(wt_mid), ipt(eps_w)));
     double wt_hi = ihi(iadd(ipt(wt_mid), ipt(eps_w)));
     I wt_iv = iiv(wt_lo, wt_hi);
@@ -4030,8 +4040,15 @@ static int verify_kaup_to_rescaled_bridge(int64_t num, int64_t den,
     double g0c, g1c, g2c;
     double dg_can = canonical_dg_at(imid(s0));
     double g_lo, g_hi;
-    double X_kaup = ihi(imul(ipt(R_kaup), isqrt(s0)));
+    double X_kaup = ihi(imul(ipt(R_kaup), sqrt_s0));
+    double kdec_src = ilo(idiv(ipt(kdec_kaup), sqrt_s0));
+    double rho_abs_src = ihi(idiv(ipt(rho_abs_kaup), sqrt_s0));
+    I kap_hat_src = idiv(iiv(kap_lo_kaup, kap_hi_kaup), sqrt_s0);
     RTailCert tc_can, tc_k;
+    int ok = 1;
+    double X_hi_g = 0.0;
+    if (!(kdec_src > 0.0 && rho_abs_src > 0.0)) return 0;
+
     /* 1. Canonical bracket G_can at X_can = 7.5 (passes first-exit shooting!) */
     eval_gam_witness(imid(s0), &g0c, &g1c, &g2c);
     g_lo = ilo(isub(ipt(g0c), ipt(dg_can)));
@@ -4039,13 +4056,14 @@ static int verify_kaup_to_rescaled_bridge(int64_t num, int64_t den,
     if (!(ilo(gam_k) >= g_lo && ihi(gam_k) <= g_hi)) return 0;
     if (!certify_rbg_point_shoot(s0, g_lo, g_hi, 7.5, &tc_can)) return 0;
 
-    /* 2. Integrate gam_k from 0 to X_hi = max(7.5, X_kaup): verify residence in F_can on [7.5, X_hi]
-     *    and compute tail bounds tc_k at X_hi, then verify F_can egress on [X_hi, inf)! */
+    /* 2. Integrate gam_k from 0 to X_hi = max(7.5, X_kaup): verify residence in F_can on [7.5, X_hi_g]
+     *    and compute INDEPENDENT tail bounds tc_k at X_hi_g strictly from transferred unscaled
+     *    source-funnel bounds (kdec_src, rho_abs_src, kap_hat_src), then verify F_can egress on [X_hi_g, inf)! */
     {
         double x_start = 0.03125, x_cur;
         double X_hi = dmax(7.5, X_kaup);
-        /* Round X_hi up to exact 1/32 dyadic grid */
-        double X_hi_g = (double)((int64_t)(X_hi * 32.0 + 1.0)) / 32.0;
+        /* Round X_hi up to exact 1/32 dyadic grid so X_hi_g >= sqrt(s0)*R_kaup strictly */
+        X_hi_g = (double)((int64_t)(X_hi * 32.0 + 1.0)) / 32.0;
         I x0 = ipt(x_start);
         double g0_k = imid(gam_k);
         I dg_k = isub(gam_k, ipt(g0_k));
@@ -4053,6 +4071,7 @@ static int verify_kaup_to_rescaled_bridge(int64_t num, int64_t den,
         I de_k = isub(s0, ipt(imid(s0)));
         Aff sh[3];
         I y[NRBG], yb[NRBG];
+        if (!(X_hi_g >= X_kaup)) return 0;
         if (!init_rbg_mvt(x0, s0, g0_k, 0.0, 0.0, dg_k, sh, NULL)) return 0;
         for (x_cur = x_start; x_cur < X_hi_g - 1e-12; ) {
             double h = step_size_x(x_cur);
@@ -4079,16 +4098,22 @@ static int verify_kaup_to_rescaled_bridge(int64_t num, int64_t den,
         }
         rbg_mvt_eval_v(sh, de_k, ddg_k, y);
         if (!ipos(y[2])) return 0;
-        /* Compute tail bounds at X_hi_g for the Kaup decaying solution in gam_k */
+        /* Compute independent tail bounds at X_hi_g strictly from transferred unscaled source-funnel bounds */
         {
             I a_X = y[0], c_X = y[1], f_X = y[2];
             I A_X = iadd(one, imul(s0, a_X)), C_X = isub(one, imul(s0, c_X));
             I m_X = idiv(imul(ipt(0.5 * X_hi_g), a_X), A_X);
             I c_inf_base = idiv(iadd(c_X, a_X), A_X);
-            double f_max = ihi(f_X), dm_boot = 1e-3, dhat_hi = 1e-3, rho_abs_max = 2.0;
-            double Mh_lo = ilo(m_X), Mh_hi = ihi(m_X) + dm_boot, kdec = tc_can.kdec;
+            double f_max = ihi(f_X), dm_boot = 1e-3, dhat_hi = 1e-3;
+            double Mh_lo = ilo(m_X), Mh_hi = ihi(m_X) + dm_boot;
             I Mh_iv = iiv(Mh_lo, Mh_hi), c_inf_iv, kap_iv;
             int pass;
+            /* Verify nu_x > 0 on all of [X_hi_g, inf) directly from source-funnel decay kdec_src */
+            if (!(ilo(imul(ipt(kdec_src), ipt(X_hi_g))) > 1.0)) return 0;
+            if (!(ilo(imul(ipt(2.0), imul(ipt(kdec_src), ipt(X_hi_g)))) > 3.0)) return 0;
+            if (!(ilo(iscale(m_X, 2.0)) >
+                  ihi(imul(imul(ipt(X_hi_g), isq(ipt(X_hi_g))), isq(ipt(f_max)))))) return 0;
+
             for (pass = 0; pass < 3; pass++) {
                 I d_tail_term = imul(idiv(C_X, A_X), iiv(0.0, dhat_hi));
                 c_inf_iv = iadd(c_inf_base, d_tail_term);
@@ -4098,7 +4123,7 @@ static int verify_kaup_to_rescaled_bridge(int64_t num, int64_t den,
                     kap_iv = isqrt(kap2);
                 }
                 {
-                    I kI = ipt(kdec), k2 = imul(kI, ipt(2.0)), X_I = ipt(X_hi_g);
+                    I kI = ipt(kdec_src), k2 = imul(kI, ipt(2.0)), X_I = ipt(X_hi_g);
                     I I1 = iadd(idiv(X_I, k2), iinv(isq(k2)));
                     I I2 = iadd(idiv(isq(X_I), k2), iadd(idiv(iscale(X_I, 2.0), isq(k2)),
                                                          idiv(ipt(2.0), imul(k2, isq(k2)))));
@@ -4107,9 +4132,9 @@ static int verify_kaup_to_rescaled_bridge(int64_t num, int64_t den,
                     I A_den = isub(one, idiv(iscale(imul(s0, ipt(Mh_hi)), 2.0), X_I));
                     if (!ipos(A_den)) return 0;
                     I A_max = iinv(A_den);
-                    I coeff_m = iscale(iadd(iadd(imul(wt2_max, C_max), one), imul(s0, isq(ipt(rho_abs_max)))), 0.5);
+                    I coeff_m = iscale(iadd(iadd(imul(wt2_max, C_max), one), imul(s0, isq(ipt(rho_abs_src)))), 0.5);
                     I dm_new = imul(imul(coeff_m, isq(ipt(f_max))), I2);
-                    I coeff_nu = iscale(iadd(imul(A_max, imul(wt2_max, C_max)), imul(s0, isq(ipt(rho_abs_max)))), 2.0);
+                    I coeff_nu = iscale(iadd(imul(A_max, imul(wt2_max, C_max)), imul(s0, isq(ipt(rho_abs_src)))), 2.0);
                     I dnu_new = imul(imul(coeff_nu, isq(ipt(f_max))), I1);
                     if (pass == 2) {
                         if (!(ihi(dm_new) <= dm_boot && ihi(dnu_new) <= dhat_hi)) return 0;
@@ -4122,14 +4147,18 @@ static int verify_kaup_to_rescaled_bridge(int64_t num, int64_t den,
                     }
                 }
             }
-            tc_k = tc_can;
-            tc_k.M_hat = Mh_iv; tc_k.c_inf_hat = c_inf_iv; tc_k.kap_hat = kap_iv;
-            tc_k.eps_iv = s0; tc_k.f_max = f_max; tc_k.dhat_tail = dhat_hi; tc_k.X_star = X_hi_g;
+            /* Both the source-funnel-recomputed kap_iv and the directly transferred kap_hat_src = kap_kaup/sqrt(s0)
+             * must overlap and their hull must sit strictly inside F_can and satisfy strict egress! */
+            if (!(ilo(kap_iv) <= ihi(kap_hat_src) && ilo(kap_hat_src) <= ihi(kap_iv))) return 0;
+            memset(&tc_k, 0, sizeof(tc_k));
+            tc_k.M_hat = Mh_iv; tc_k.c_inf_hat = c_inf_iv; tc_k.kap_hat = ihull(kap_iv, kap_hat_src);
+            tc_k.eps_iv = s0; tc_k.kdec = kdec_src; tc_k.f_max = f_max;
+            tc_k.dhat_tail = dhat_hi; tc_k.X_star = X_hi_g;
             if (!verify_rfunnel_egress_with_tail(&tc_can, &tc_k, X_hi_g)) return 0;
         }
     }
 
-    /* 3. Certify rescaled point leaf at s0 with X_star_task (includes nondecay -> uniqueness!)
+    /* 3. Certify rescaled point leaf at s0 with X_star_task (includes nondecay -> funnel-resident uniqueness!)
      *    and verify G_can subset G_branch + F_branch egress for tc_can! */
     {
         RModeCert mc_pt;
@@ -4142,7 +4171,16 @@ static int verify_kaup_to_rescaled_bridge(int64_t num, int64_t den,
         if (!(g_lo >= ihi(L_lo) && g_hi <= ilo(L_hi))) return 0;
         if (!verify_rfunnel_egress_with_tail(&mc_pt.tc, &tc_can, X_star_task)) return 0;
     }
-    return !g_bad;
+    ok = !g_bad;
+    printf("  [BRIDGE-IMPORT] sigma0=");
+    print_rat6(num, den);
+    printf(" R*=%.0f kdec>=%a rho_abs<=%a kap=[%a,%a]: %s | X_hi=%.5f kdec_src>=",
+           R_kaup, kdec_kaup, rho_abs_kaup, kap_lo_kaup, kap_hi_kaup, ok ? "PASS" : "FAIL", X_hi_g);
+    print_dec_dir(kdec_src, 6, 0);
+    printf(" rho_abs_src<=");
+    print_dec_dir(rho_abs_src, 6, 1);
+    printf(" hex(kdec_src>=%a rho_abs_src<=%a)\n", kdec_src, rho_abs_src);
+    return ok;
 }
 
 /* Deterministic adaptive bisection over exact rational interval [p_lo/den, p_hi/den]
@@ -4364,15 +4402,15 @@ int main(int argc, char **argv) {
     if (run_sabotage) {
         printf("\n[BRIDGES] KAUP-WINDOW & TABLE-1 RESCALED BRANCH IDENTITY BRIDGES\n");
         {
-            int b_sL = verify_kaup_to_rescaled_bridge(271038, 1000000, 1.243148288009041, 1e-11, 19.0, 10.5);
-            int b_sR = verify_kaup_to_rescaled_bridge(271078, 1000000, 1.243196851977403, 1e-11, 19.0, 11.5);
-            int b_200 = verify_kaup_to_rescaled_bridge(200, 1000, 1.1639281192109143, 2e-11, 22.0, 7.5);
-            int b_250 = verify_kaup_to_rescaled_bridge(250, 1000, 1.2182534552221473, 2e-11, 20.0, 7.5);
-            int b_270 = verify_kaup_to_rescaled_bridge(270, 1000, 1.2418897191137090, 2e-11, 20.0, 8.5);
-            int b_271 = verify_kaup_to_rescaled_bridge(271, 1000, 1.2431021566567360, 2e-11, 20.0, 10.5);
-            int b_272 = verify_kaup_to_rescaled_bridge(272, 1000, 1.2443175747211672, 2e-11, 20.0, 8.5);
-            int b_300 = verify_kaup_to_rescaled_bridge(300, 1000, 1.2795964018069581, 2e-11, 18.0, 7.5);
-            int b_350 = verify_kaup_to_rescaled_bridge(350, 1000, 1.3490886627419796, 2e-11, 16.0, 7.5);
+            int b_sL  = verify_kaup_to_rescaled_bridge(271038, 1000000, 1.243148288009041, 1e-11, 19.0, 0x1.08ep-1, 0x1.178p-1, 0x1.0b2bp-1,  0x1.0b2c8p-1, 10.5);
+            int b_sR  = verify_kaup_to_rescaled_bridge(271078, 1000000, 1.243196851977403, 1e-11, 19.0, 0x1.08ep-1, 0x1.178p-1, 0x1.0b2e8p-1, 0x1.0b3p-1,   11.5);
+            int b_200 = verify_kaup_to_rescaled_bridge(200, 1000, 1.1639281192109143, 2e-11, 22.0, 0x1.d9cp-2, 0x1.ea8p-2, 0x1.de4dp-2,  0x1.de51p-2,  7.5);
+            int b_250 = verify_kaup_to_rescaled_bridge(250, 1000, 1.2182534552221473, 2e-11, 20.0, 0x1.018p-1, 0x1.0e2p-1, 0x1.03bcp-1,  0x1.03bd8p-1, 7.5);
+            int b_270 = verify_kaup_to_rescaled_bridge(270, 1000, 1.2418897191137090, 2e-11, 20.0, 0x1.08cp-1, 0x1.166p-1, 0x1.0ad1p-1,  0x1.0ad28p-1, 8.5);
+            int b_271 = verify_kaup_to_rescaled_bridge(271, 1000, 1.2431021566567360, 2e-11, 20.0, 0x1.092p-1, 0x1.16ep-1, 0x1.0b278p-1, 0x1.0b298p-1, 10.5);
+            int b_272 = verify_kaup_to_rescaled_bridge(272, 1000, 1.2443175747211672, 2e-11, 20.0, 0x1.096p-1, 0x1.174p-1, 0x1.0b7ep-1,  0x1.0b8p-1,   8.5);
+            int b_300 = verify_kaup_to_rescaled_bridge(300, 1000, 1.2795964018069581, 2e-11, 18.0, 0x1.122p-1, 0x1.234p-1, 0x1.14678p-1, 0x1.14698p-1, 7.5);
+            int b_350 = verify_kaup_to_rescaled_bridge(350, 1000, 1.3490886627419796, 2e-11, 16.0, 0x1.1fap-1, 0x1.35ap-1, 0x1.2201p-1,  0x1.2203p-1,  7.5);
             int b_all = b_sL && b_sR && b_200 && b_250 && b_270 && b_271 && b_272 && b_300 && b_350;
             printf("  Kaup endpoints (sigma_L=0.271038, sigma_R=0.271078) == rescaled cover: %s\n",
                    (b_sL && b_sR) ? "PASS" : "FAIL");

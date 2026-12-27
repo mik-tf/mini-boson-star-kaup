@@ -10,7 +10,7 @@ A computer-assisted proof that the ground-state family of four-dimensional spher
 
 ## Main results
 
-- **Sub-Kaup branch `(0, sigma_c)` (Theorem 1.1):** For every real central scalar amplitude in `(0, sigma_c)` down to the Newtonian limit, the ground-state mini-boson star exists uniquely in the certified frequency bracket (continued across all overlapping brackets as one real-analytic branch) and its linearized radial pulsation operator has exact Morse index `N_{<0} = 0`.
+- **Sub-Kaup branch `(0, sigma_c)` (Theorem 1.1):** For every real central scalar amplitude in `(0, sigma_c)` down to the Newtonian limit, there is a unique funnel-resident ground-state mini-boson star in the certified frequency bracket and exterior funnel (continued across all overlapping brackets and funnels as one real-analytic branch), and its linearized radial pulsation operator has exact Morse index `N_{<0} = 0`.
 - **Unique simple Kaup turning point (Theorem 1.2):** On `[0.271038, 0.271078]`, `M''(sigma_0) < 0` everywhere, yielding a unique simple maximum `M_max in [0.633000847, 0.633000875]` at `sigma_c`. Shifted Morse-index certification at the exact rational thresholds `Lambda = +/- 1/500` (`N_{<-1/500} = 0`, `N_{<+1/500} = 1`, with both endpoints strictly excluded from the spectrum) isolates a unique simple ground eigenvalue crossing zero transversely at `sigma_c`.
 - **Super-Kaup branch `(sigma_c, 0.400]` (Theorem 1.3):** Every configuration in `(sigma_c, 0.400]` has exact Morse index `N_{<0} = 1`.
 
@@ -33,7 +33,7 @@ bash code/replay.sh
 bash code/run_cert.sh
 ```
 
-`code/replay.sh` runs all 85 first-principles symbolic zero-residual checks, compiles both C99 certifiers at `-O0`, `-O2`, and UBSan (`-fsanitize=undefined -fno-sanitize-recover=all`), audits all four `-O0`/`-O2` binaries for zero FMA, zero hardware square-root, zero x87, and zero `libm`, verifies `mbs_kaup_cert` (`-O0 == -O2 == UBSan`) byte-for-byte against `results/results_cert.txt`, and replays key Newtonian and turning-point branch shards. `code/run_cert.sh` runs the complete 8-shard `-O0`, `-O2`, and UBSan branch suite.
+`code/replay.sh` runs all 85 first-principles symbolic zero-residual checks, compiles both C99 certifiers at `-O0`, `-O2`, and UBSan (`-fsanitize=undefined -fno-sanitize-recover=all`), audits all four `-O0`/`-O2` binaries for zero FMA, zero hardware square-root, zero x87, and zero `libm`, verifies `mbs_kaup_cert` (`-O0 == -O2 == UBSan`) byte-for-byte against `results/results_cert.txt`, cross-checks all 9 Kaup-to-rescaled source-funnel bridge transfers, verifies Newtonian shard 0/112 (`-O0 == -O2 == UBSan`), and replays turning-point spot shards 73/112 and 74/112 (`-O2`). `code/run_cert.sh` runs the complete 8-shard 112-task `-O0 == -O2 == UBSan` branch suite plus 3 spot shards and 9/9 bridge cross-checks.
 
 ## Licenses
 

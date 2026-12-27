@@ -77,21 +77,39 @@ cmp build/branch_s74.txt build/branch_s74_ubsan.txt
 cat build/branch_s0.txt build/branch_s73.txt build/branch_s74.txt > ../results/results_branch_spot.txt
 grep -c '^SHARD PASSED$' ../results/results_branch_spot.txt | grep -qx '3'
 
-# 3. Disassembly and dynamic-link audit on all 4 binaries
-count() { objdump -d --no-show-raw-insn "$1" | awk -F'\t' 'NF>=2 {print $2}' | grep -cE "$2" || true; }
+# 3. Cross-check all 9 Kaup-to-rescaled bridge source-funnel exports vs imports
+awk '/\[BRIDGE-EXPORT\]/ { sub(/^.*\[BRIDGE-EXPORT\] /, ""); print }' ../results/results_cert.txt > build/bridge_export.txt
+awk '/\[BRIDGE-IMPORT\]/ { sub(/^.*\[BRIDGE-IMPORT\] /, ""); sub(/ \| .*$/, ""); print }' ../results/results_branch_cert.txt > build/bridge_import.txt
+[ "$(wc -l < build/bridge_export.txt)" -eq 9 ]
+cmp build/bridge_export.txt build/bridge_import.txt
+
+# 4. Disassembly and dynamic-link audit on all 4 binaries (no || true swallowing tool failures)
+count_insns() {
+  local bin="$1" pat="$2" disasm
+  disasm="$(objdump -d --no-show-raw-insn "$bin")"
+  [ -n "$disasm" ]
+  printf '%s\n' "$disasm" | awk -F'\t' -v pat="$pat" 'NF>=2 { mn=$2; sub(/[[:space:]].*$/, "", mn); if (mn ~ pat) c++ } END { print c+0 }'
+}
+count_libm() {
+  local bin="$1" libs
+  libs="$(ldd "$bin")"
+  [ -n "$libs" ]
+  printf '%s\n' "$libs" | awk '/libm\./ { c++ } END { print c+0 }'
+}
 {
   echo "compiler: $($CC --version | head -n 1)"
   echo "flags: $FLAGS"
   echo "ubsan_flags: $UBFLAGS"
   echo "shards: $SHARDS"
-  echo "-O0 == -O2 == UBSan (byte-identical SHA-256 across all 8 shards / 112 tasks) on mbs_kaup_cert and mbs_branch_cert (74 sub-Kaup + 38 super-Kaup)"
+  echo "parity: -O0 == -O2 == UBSan byte-identical via cmp on mbs_kaup_cert and ${SHARDS}-shard mbs_branch_cert (112 tasks: 74 sub-Kaup + 38 super-Kaup) plus 3 spot shards (0, 73, 74 of 112)"
+  echo "bridge_transfer: 9/9 [BRIDGE-EXPORT] == [BRIDGE-IMPORT] exact source-funnel match"
   for name in kaup branch; do
     for O in O0 O2; do
       b="build/cert_${name}_${O}"
-      f=$(count "$b" '^(vf(n?m)(add|sub))')
-      q=$(count "$b" '^(v?sqrt[sp][sd]|fsqrt)\b')
-      x=$(count "$b" '^(f(ld|st|add|sub|mul|div|ild|ist)[a-z0-9]*|fsin|fcos|fsincos|fptan|fpatan|fyl2x|fyl2xp1|f2xm1)\b')
-      m=$(ldd "$b" | grep -c 'libm\.' || true)
+      f=$(count_insns "$b" '^vf(n?m)(add|sub)')
+      q=$(count_insns "$b" '^(v?sqrt[sp][sd]|fsqrt)$')
+      x=$(count_insns "$b" '^(f(ld|st|add|sub|mul|div|ild|ist)[a-z0-9]*|fsin|fcos|fsincos|fptan|fpatan|fyl2x|fyl2xp1|f2xm1)$')
+      m=$(count_libm "$b")
       echo "${name}_${O}: FMA=$f fma=$f hwsqrt=$q x87=$x libm=$m"
       [ "$f$q$x$m" = "0000" ]
     done

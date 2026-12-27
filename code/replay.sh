@@ -4,7 +4,7 @@
 #   replay.sh branch [OUT_DIR]      -> 8-shard -O2 mbs_branch_cert + FMA=0 audit -> {OUT_DIR}/results_branch_cert.txt
 #   replay.sh branch-spot [OUT_DIR] -> -O0 == -O2 mbs_branch_cert shards 0/73/74 -> {OUT_DIR}/results_branch_spot.txt
 #   replay.sh ubsan [OUT_DIR]       -> UBSan (-fsanitize=undefined -fno-sanitize-recover=all) on kaup + branch spot
-#   replay.sh [all [OUT_DIR]]       -> CAS (85 checks) + -O0/-O2/UBSan build/audit + kaup + branch-spot
+#   replay.sh [all [OUT_DIR]]       -> CAS (85 checks) + -O0/-O2/UBSan build/audit + kaup (-O0==-O2==UBSan) + branch-spot (shard 0 -O0==-O2==UBSan, shards 73/74 -O2)
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PAPER_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -24,11 +24,15 @@ FLAGS="-std=c99 -Wall -Wextra -Werror -ffp-contract=off -frounding-math -fno-fas
 
 audit_bin() {
   local b="$1" label="$2"
-  local f q x m
-  f=$(objdump -d --no-show-raw-insn "$b" | awk -F'\t' 'NF>=2 {print $2}' | grep -cE '^(vf(n?m)(add|sub))' || true)
-  q=$(objdump -d --no-show-raw-insn "$b" | awk -F'\t' 'NF>=2 {print $2}' | grep -cE '^(v?sqrt[sp][sd]|fsqrt)\b' || true)
-  x=$(objdump -d --no-show-raw-insn "$b" | awk -F'\t' 'NF>=2 {print $2}' | grep -cE '^(f(ld|st|add|sub|mul|div|ild|ist)[a-z0-9]*|fsin|fcos|fsincos|fptan|fpatan|fyl2x|fyl2xp1|f2xm1)\b' || true)
-  m=$(ldd "$b" | grep -c 'libm\.' || true)
+  local disasm libs f q x m
+  disasm="$(objdump -d --no-show-raw-insn "$b")"
+  [ -n "$disasm" ]
+  libs="$(ldd "$b")"
+  [ -n "$libs" ]
+  f=$(printf '%s\n' "$disasm" | awk -F'\t' 'NF>=2 { mn=$2; sub(/[[:space:]].*$/, "", mn); if (mn ~ /^vf(n?m)(add|sub)/) c++ } END { print c+0 }')
+  q=$(printf '%s\n' "$disasm" | awk -F'\t' 'NF>=2 { mn=$2; sub(/[[:space:]].*$/, "", mn); if (mn ~ /^(v?sqrt[sp][sd]|fsqrt)$/) c++ } END { print c+0 }')
+  x=$(printf '%s\n' "$disasm" | awk -F'\t' 'NF>=2 { mn=$2; sub(/[[:space:]].*$/, "", mn); if (mn ~ /^(f(ld|st|add|sub|mul|div|ild|ist)[a-z0-9]*|fsin|fcos|fsincos|fptan|fpatan|fyl2x|fyl2xp1|f2xm1)$/) c++ } END { print c+0 }')
+  m=$(printf '%s\n' "$libs" | awk '/libm\./ { c++ } END { print c+0 }')
   echo "${label}: FMA=$f hwsqrt=$q x87=$x libm=$m" >&2
   [ "$f$q$x$m" = "0000" ]
 }
@@ -118,7 +122,13 @@ cmp "$OUT_DIR/branch_s0_O0.txt" "$OUT_DIR/branch_s0_O2.txt"
 cat "$OUT_DIR/branch_s0_O2.txt" "$OUT_DIR/branch_s73_O2.txt" "$OUT_DIR/branch_s74_O2.txt" > "$OUT_DIR/results_branch_spot.txt"
 cmp "$OUT_DIR/results_branch_spot.txt" "$PAPER_DIR/results/results_branch_spot.txt"
 
-# UBSan verification on both certifiers
+# Cross-check all 9 Kaup-to-rescaled bridge source-funnel exports vs imports
+awk '/\[BRIDGE-EXPORT\]/ { sub(/^.*\[BRIDGE-EXPORT\] /, ""); print }' "$OUT_DIR/results_cert.txt" > "$OUT_DIR/bridge_export.txt"
+awk '/\[BRIDGE-IMPORT\]/ { sub(/^.*\[BRIDGE-IMPORT\] /, ""); sub(/ \| .*$/, ""); print }' "$OUT_DIR/branch_s0_O2.txt" > "$OUT_DIR/bridge_import.txt"
+[ "$(wc -l < "$OUT_DIR/bridge_export.txt")" -eq 9 ]
+cmp "$OUT_DIR/bridge_export.txt" "$OUT_DIR/bridge_import.txt"
+
+# UBSan verification on both certifiers (executed paths: full kaup + branch spot shard 0/112)
 UBFLAGS="$FLAGS -O2 -fsanitize=undefined -fno-sanitize-recover=all"
 $CC $UBFLAGS -o "$OUT_DIR/cert_kaup_ubsan" "$SCRIPT_DIR/mbs_kaup_cert.c"
 $CC $UBFLAGS -o "$OUT_DIR/cert_branch_ubsan" "$SCRIPT_DIR/mbs_branch_cert.c"
@@ -127,4 +137,4 @@ cmp "$OUT_DIR/kaup_ubsan.txt" "$OUT_DIR/results_cert.txt"
 "$OUT_DIR/cert_branch_ubsan" --shard 0 112 > "$OUT_DIR/branch_s0_ubsan.txt"
 cmp "$OUT_DIR/branch_s0_ubsan.txt" "$OUT_DIR/branch_s0_O2.txt"
 
-echo "REPLAY PASSED: FMA=0, UBSan=0, -O0 == -O2 verified"
+echo "REPLAY PASSED: FMA=0, UBSan=0 (executed paths), -O0 == -O2 == UBSan (kaup + branch shard 0/112), 9/9 bridge transfer verified"

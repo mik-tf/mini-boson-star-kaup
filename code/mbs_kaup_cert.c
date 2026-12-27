@@ -1932,6 +1932,7 @@ typedef struct {
     double klo_f; /* kappa upper bound for rho_lo */
     double khi_f; /* kappa lower bound for rho_hi */
     double kdec;  /* certified exponential decay rate phi(r) <= phi_max * e^{-kdec*(r-R*)} */
+    double rho_abs_max; /* certified upper bound |psi/phi| <= rho_abs_max on [R*, inf) */
     double phi_max;
     double delta_tail; /* upper bound on nu_inf - (nu(R*) + lam(R*)) */
     double R_star;
@@ -1983,6 +1984,7 @@ static int verify_funnel_egress_with_tail(const TailCert *target_F, const TailCe
     if (!(ilo(source_tail->kappa) > target_F->khi_f && ihi(source_tail->kappa) < target_F->klo_f)) return 0;
     if (!ipos(one_m_d)) return 0;
     if (!(R_check >= source_tail->R_star)) return 0;
+    if (!(ilo(imul(ipt(2.0), imul(ipt(source_tail->kdec), ipt(source_tail->R_star)))) > 1.0)) return 0;
     exp_d = iiv(1.0, ihi(iinv(one_m_d)));
     w2_iv = imul(isq(source_tail->w0), exp_d);
     one_m_2w2 = isub(ipt(1.0), iscale(w2_iv, 2.0));
@@ -2040,6 +2042,9 @@ static int certify_background_and_tail(I sigma0, double wt_lo_d, double wt_hi_d,
     I y[NBG], ybox[NBG];
     double r_cur;
     int i;
+
+    memset(tc, 0, sizeof(*tc));
+    for (i = 0; i < NBG; i++) bg_at_R[i] = ipt(0.0);
 
     /* 1. Integrate background over the full interval wt in [wt_lo, wt_hi] to R_star with Lohner QR */
     if (!certify_bg_origin(r0, sigma0, wt_iv, &orig, y)) return 0;
@@ -2288,6 +2293,7 @@ static int certify_background_and_tail(I sigma0, double wt_lo_d, double wt_hi_d,
         tc->klo_f = klo_f;
         tc->khi_f = khi_f;
         tc->kdec = kdec;
+        tc->rho_abs_max = rho_abs_max;
         tc->phi_max = phi_max;
         tc->delta_tail = delta_hi;
         tc->R_star = R_star;
@@ -3636,6 +3642,9 @@ static int certify_mass_derivs(I sigma_iv, double wt_lo, double wt_hi, double s_
     double r_cur;
     int s;
 
+    *Mp_out = ipt(0.0); *Mpp_out = ipt(0.0); *M_out = ipt(0.0); *w0p_out = ipt(0.0);
+    *nondecay_out = 0;
+    if (tc_out) memset(tc_out, 0, sizeof(*tc_out));
     g_bad = 0;
     if (!certify_background_and_tail(sigma_iv, wt_lo, wt_hi, R_star, &tc, bg_at_R)) return 0;
     if (tc_out) *tc_out = tc;
@@ -3910,6 +3919,9 @@ static __attribute__((noinline)) int certify_mass_derivs_mvt(I sigma_iv, double 
     double r_cur;
     int s;
 
+    *Mp_out = ipt(0.0); *Mpp_out = ipt(0.0); *M_out = ipt(0.0); *w0p_out = ipt(0.0);
+    *nondecay_out = 0;
+    if (tc_out) memset(tc_out, 0, sizeof(*tc_out));
     g_bad = 0;
     if (!init_mvt_slots(r0, sigma_iv, wt_mid, s_ref, dw_iv, 1, slot)) return 0;
     for (r_cur = r_start; r_cur < R_star - 1e-12; ) {
@@ -4113,7 +4125,7 @@ static __attribute__((noinline)) int certify_mass_derivs_mvt(I sigma_iv, double 
 
         tc.M_adm = M_iv; tc.w0 = w0_iv; tc.kappa = kap_iv; tc.c_inf = c_inf_iv;
         tc.c1_f = c1_f; tc.b_lo_f = b_lo_f; tc.b_hi_f = b_hi_f;
-        tc.klo_f = klo_f; tc.khi_f = khi_f; tc.kdec = kdec;
+        tc.klo_f = klo_f; tc.khi_f = khi_f; tc.kdec = kdec; tc.rho_abs_max = rho_abs_max;
         tc.phi_max = phi_max; tc.delta_tail = delta_hi; tc.R_star = R_star;
         if (tc_out) *tc_out = tc;
     }
@@ -4568,7 +4580,7 @@ static __attribute__((noinline)) int certify_star_modes_mvt_sh(I sigma_iv, doubl
         }
         mc->tc.M_adm = M_iv; mc->tc.w0 = w0_iv; mc->tc.kappa = kap_iv; mc->tc.c_inf = c_inf_iv;
         mc->tc.c1_f = c1_f; mc->tc.b_lo_f = b_lo_f; mc->tc.b_hi_f = b_hi_f;
-        mc->tc.klo_f = klo_f; mc->tc.khi_f = khi_f; mc->tc.kdec = kdec;
+        mc->tc.klo_f = klo_f; mc->tc.khi_f = khi_f; mc->tc.kdec = kdec; mc->tc.rho_abs_max = rho_abs_max;
         mc->tc.phi_max = phi_max; mc->tc.delta_tail = delta_hi; mc->tc.R_star = R_star;
     }
 
@@ -4656,6 +4668,11 @@ int main(void) {
     printf("=== MINI-BOSON STAR RADIAL STABILITY ACROSS THE KAUP MASS ===\n");
     printf("Arithmetic: binary64 MXCSR RC=+inf (FTZ=0, DAZ=0), zero-libm, zero-FMA, zero-hwsqrt, zero-x87\n\n");
 
+    TailCert tc_tab1[7];
+    int ok_tab1[7];
+    memset(tc_tab1, 0, sizeof(tc_tab1));
+    memset(ok_tab1, 0, sizeof(ok_tab1));
+
     /* ============================================================================
      * [1] Certified Backgrounds, Exterior Funnels, and Radial Mode Counts (0 vs 1)
      *     at 7 central amplitudes straddling sigma_c ~ 0.27105845!
@@ -4686,6 +4703,8 @@ int main(void) {
             ModeCert mc;
             int ok = certify_star_modes(s0, wt_lo, wt_hi, cases[c].R_star,
                                         cases[c].expected_modes, 0, 1.0, &mc);
+            ok_tab1[c] = ok;
+            if (ok) tc_tab1[c] = mc.tc;
             printf("  sigma0=%0.3f (R*=%.0f): ", (double)cases[c].num / (double)cases[c].den,
                    cases[c].R_star);
             if (!ok) {
@@ -4718,6 +4737,11 @@ int main(void) {
                     print_iv_hex(mc.r_zero);
                 }
                 printf(" | eig(R+K)>=%a eig(Mtail)>=%a\n", mc.rk_eig_lo, mc.mtail_eig_lo);
+                printf("    source_funnel: k_dec>=");
+                print_dec_dir(mc.tc.kdec, 6, 0, 0, 0);
+                printf(" rho_abs<=");
+                print_dec_dir(mc.tc.rho_abs_max, 6, 0, 0, 1);
+                printf(" | hex: k_dec>=%a rho_abs<=%a\n", mc.tc.kdec, mc.tc.rho_abs_max);
             }
         }
     }
@@ -4734,39 +4758,56 @@ int main(void) {
         double wtL_lo = ilo(isub(ipt(wtL), ipt(1e-11))), wtL_hi = ihi(iadd(ipt(wtL), ipt(1e-11)));
         double wtR_lo = ilo(isub(ipt(wtR), ipt(1e-11))), wtR_hi = ihi(iadd(ipt(wtR), ipt(1e-11)));
         double s_ref = to_dyadic24(1.2140992);
-        I Mp_L, Mpp_L, M_L, w0p_L, Mp_R, Mpp_R, M_R, w0p_R;
-        TailCert tc22_L, tc22_R;
+        I Mp_L = ipt(0.0), Mpp_L = ipt(0.0), M_L = ipt(0.0), w0p_L = ipt(0.0);
+        I Mp_R = ipt(0.0), Mpp_R = ipt(0.0), M_R = ipt(0.0), w0p_R = ipt(0.0);
+        TailCert tc22_L, tc22_R, tc19_pt_L, tc19_pt_R;
         SliceRec rec19[80], rec18[40];
         int nd_L = 0, nd_R = 0;
-        int okL = certify_mass_derivs(sL, wtL_lo, wtL_hi, s_ref, 22.0,
-                                      &Mp_L, &Mpp_L, &M_L, &w0p_L, &nd_L, &tc22_L);
-        int okR = certify_mass_derivs(sR, wtR_lo, wtR_hi, s_ref, 22.0,
-                                      &Mp_R, &Mpp_R, &M_R, &w0p_R, &nd_R, &tc22_R);
-        printf("  sigma_L=0.271038 (R*=22): %s | M'=", okL && ipos(Mp_L) ? "PASS (>0)" : "FAIL");
-        print_iv_dir(6, 1, 1, Mp_L);
-        printf(" | M''=");
-        print_iv_dir(4, 0, 1, Mpp_L);
-        printf(" | w0'=");
-        print_iv_dir(4, 0, 1, w0p_L);
-        printf("\n");
-        printf("    hex: wt="); print_iv_hex(iiv(wtL_lo, wtL_hi));
-        printf(" | M'="); print_iv_hex(Mp_L);
-        printf(" | M''="); print_iv_hex(Mpp_L);
-        printf(" | w0'="); print_iv_hex(w0p_L);
-        printf("\n");
+        int sub_ok = 1, iso_ok = 1;
+        int okL, okR;
+        memset(&tc22_L, 0, sizeof(tc22_L));
+        memset(&tc22_R, 0, sizeof(tc22_R));
+        memset(&tc19_pt_L, 0, sizeof(tc19_pt_L));
+        memset(&tc19_pt_R, 0, sizeof(tc19_pt_R));
+        memset(rec19, 0, sizeof(rec19));
+        memset(rec18, 0, sizeof(rec18));
+        okL = certify_mass_derivs(sL, wtL_lo, wtL_hi, s_ref, 22.0,
+                                  &Mp_L, &Mpp_L, &M_L, &w0p_L, &nd_L, &tc22_L);
+        okR = certify_mass_derivs(sR, wtR_lo, wtR_hi, s_ref, 22.0,
+                                  &Mp_R, &Mpp_R, &M_R, &w0p_R, &nd_R, &tc22_R);
+        if (!okL) {
+            printf("  sigma_L=0.271038 (R*=22): FAIL\n");
+        } else {
+            printf("  sigma_L=0.271038 (R*=22): %s | M'=", ipos(Mp_L) ? "PASS (>0)" : "FAIL");
+            print_iv_dir(6, 1, 1, Mp_L);
+            printf(" | M''=");
+            print_iv_dir(4, 0, 1, Mpp_L);
+            printf(" | w0'=");
+            print_iv_dir(4, 0, 1, w0p_L);
+            printf("\n");
+            printf("    hex: wt="); print_iv_hex(iiv(wtL_lo, wtL_hi));
+            printf(" | M'="); print_iv_hex(Mp_L);
+            printf(" | M''="); print_iv_hex(Mpp_L);
+            printf(" | w0'="); print_iv_hex(w0p_L);
+            printf("\n");
+        }
 
-        printf("  sigma_R=0.271078 (R*=22): %s | M'=", okR && ineg_s(Mp_R) ? "PASS (<0)" : "FAIL");
-        print_iv_dir(6, 1, 1, Mp_R);
-        printf(" | M''=");
-        print_iv_dir(4, 0, 1, Mpp_R);
-        printf(" | w0'=");
-        print_iv_dir(4, 0, 1, w0p_R);
-        printf("\n");
-        printf("    hex: wt="); print_iv_hex(iiv(wtR_lo, wtR_hi));
-        printf(" | M'="); print_iv_hex(Mp_R);
-        printf(" | M''="); print_iv_hex(Mpp_R);
-        printf(" | w0'="); print_iv_hex(w0p_R);
-        printf("\n");
+        if (!okR) {
+            printf("  sigma_R=0.271078 (R*=22): FAIL\n");
+        } else {
+            printf("  sigma_R=0.271078 (R*=22): %s | M'=", ineg_s(Mp_R) ? "PASS (<0)" : "FAIL");
+            print_iv_dir(6, 1, 1, Mp_R);
+            printf(" | M''=");
+            print_iv_dir(4, 0, 1, Mpp_R);
+            printf(" | w0'=");
+            print_iv_dir(4, 0, 1, w0p_R);
+            printf("\n");
+            printf("    hex: wt="); print_iv_hex(iiv(wtR_lo, wtR_hi));
+            printf(" | M'="); print_iv_hex(Mp_R);
+            printf(" | M''="); print_iv_hex(Mpp_R);
+            printf(" | w0'="); print_iv_hex(w0p_R);
+            printf("\n");
+        }
 
         if (!(okL && ipos(Mp_L) && ineg_s(w0p_L) && nd_L &&
               okR && ineg_s(Mp_R) && ineg_s(w0p_R) && nd_R)) all_ok = 0;
@@ -4775,13 +4816,12 @@ int main(void) {
          * interval [0.271038, 0.271078] via 80 contiguous MVT subintervals of width 5e-7 at R*=19! */
         {
             int nsub = 80, j;
-            I Mpp_hull = ipt(-4.0);
-            I w0p_hull = ipt(-0.4);
-            I M_hull = ihull(M_L, M_R);
-            I w0_hull = ipt(0.85);
-            I kap_hull = ipt(0.52);
+            I Mpp_hull = ipt(0.0);
+            I w0p_hull = ipt(0.0);
+            I M_hull = ipt(0.0);
+            I w0_hull = ipt(0.0);
+            I kap_hull = ipt(0.0);
             double kdec_min = 0.0, k15_min = 0.0, klo_max = 0.0;
-            int sub_ok = 1;
             int all_nd = 1;
             double wpp_est = 2.9804;
             double span = 4.0e-5;
@@ -4815,8 +4855,8 @@ int main(void) {
                 rec19[j].tc = tc_j;
                 Mpp_hull = (j == 0) ? Mpp_j : ihull(Mpp_hull, Mpp_j);
                 w0p_hull = (j == 0) ? w0p_j : ihull(w0p_hull, w0p_j);
-                M_hull = ihull(M_hull, M_j);
-                w0_hull = (j == 0) ? tc_j.w0 : ihull(w0_hull, tc_j.w0);
+                M_hull   = (j == 0) ? M_j   : ihull(M_hull, M_j);
+                w0_hull  = (j == 0) ? tc_j.w0 : ihull(w0_hull, tc_j.w0);
                 kap_hull = (j == 0) ? tc_j.kappa : ihull(kap_hull, tc_j.kappa);
                 kdec_min = (j == 0 || tc_j.kdec < kdec_min) ? tc_j.kdec : kdec_min;
                 k15_min  = (j == 0 || k15_j < k15_min) ? k15_j : k15_min;
@@ -4824,13 +4864,6 @@ int main(void) {
             }
             printf("  80-subinterval MVT cover of [0.271038, 0.271078]: %s\n", sub_ok ? "PASS" : "FAIL");
             if (sub_ok) {
-                /* Concave maximum bound: M(s_L) <= M(s_c) <= M(s_L) + M'(s_L)^2 / (2 * inf(-M'')) */
-                I c_conc = ineg(Mpp_hull); /* strictly positive lower bound on -M'' */
-                I M_upper_L = iadd(M_L, idiv(isq(Mp_L), iscale(c_conc, 2.0)));
-                I M_upper_R = iadd(M_R, idiv(isq(Mp_R), iscale(c_conc, 2.0)));
-                double mmax_lo = dmax(ilo(M_hull), dmax(ilo(M_L), ilo(M_R)));
-                double mmax_hi = dmin(ihi(M_hull), dmin(ihi(M_upper_L), ihi(M_upper_R)));
-                I M_max_iv = iiv(mmax_lo, mmax_hi);
                 printf("    Certified M''(sigma) on [0.271038, 0.271078] subset ");
                 print_iv_dir(4, 0, 1, Mpp_hull);
                 printf(" < 0 | hex="); print_iv_hex(Mpp_hull); printf("\n");
@@ -4850,11 +4883,24 @@ int main(void) {
                 printf(" | k_dec>=%a 1.5*k_dec>=%a kappa_lo<=%a\n", kdec_min, k15_min, klo_max);
                 printf("    Certified phi_w non-decay on all 80 subintervals: %s\n",
                        all_nd ? "PASS (0 in spec(L(sigma)) <=> sigma = sigma_c)" : "FAIL");
-                printf("    => UNIQUE simple zero sigma_c in [0.271038, 0.271078]\n");
-                printf("    => Certified Kaup mass M_max = M(sigma_c) in ");
-                print_iv_dir(9, 0, 0, M_max_iv);
-                printf(" | hex="); print_iv_hex(M_max_iv); printf("\n");
-                printf("    => Transverse slope d(Om_0^2)/dsigma(sigma_c) = -M''*w0'/(H_inf*w0*||v0||_W^2) < 0\n");
+                if (okL && okR && ipos(Mp_L) && ineg_s(Mp_R)) {
+                    /* Concave maximum bound: M(s_L) <= M(s_c) <= M(s_L) + M'(s_L)^2 / (2 * inf(-M'')) */
+                    I M_all = ihull(M_hull, ihull(M_L, M_R));
+                    I c_conc = ineg(Mpp_hull); /* strictly positive lower bound on -M'' */
+                    I M_upper_L = iadd(M_L, idiv(isq(Mp_L), iscale(c_conc, 2.0)));
+                    I M_upper_R = iadd(M_R, idiv(isq(Mp_R), iscale(c_conc, 2.0)));
+                    double mmax_lo = dmax(ilo(M_all), dmax(ilo(M_L), ilo(M_R)));
+                    double mmax_hi = dmin(ihi(M_all), dmin(ihi(M_upper_L), ihi(M_upper_R)));
+                    I M_max_iv = iiv(mmax_lo, mmax_hi);
+                    printf("    => UNIQUE simple zero sigma_c in [0.271038, 0.271078]\n");
+                    printf("    => Certified Kaup mass M_max = M(sigma_c) in ");
+                    print_iv_dir(9, 0, 0, M_max_iv);
+                    printf(" | hex="); print_iv_hex(M_max_iv); printf("\n");
+                    printf("    => Transverse slope d(Om_0^2)/dsigma(sigma_c) = -M''*w0'/(H_inf*w0*||v0||_W^2) < 0\n");
+                } else {
+                    printf("    => SKIPPED Kaup mass concave bound (endpoint derivative check failed)\n");
+                    all_ok = 0;
+                }
             } else {
                 all_ok = 0;
             }
@@ -4867,11 +4913,10 @@ int main(void) {
         printf("\n[2b] CERTIFIED SPECTRAL ISOLATION ON KAUP WINDOW [0.271038, 0.271078] (EXACT +/- 1/500)\n");
         {
             int niso = 40, j;
-            int iso_ok = 1;
             double min_rk_m = 1e100, min_mt_m = 1e100;
             double min_rk_p = 1e100, min_mt_p = 1e100;
             I lam_m = irat(-1, 500), lam_p = irat(1, 500);
-            I rz_p_hull = ipt(9.6);
+            I rz_p_hull = ipt(0.0);
             double span = 4.0e-5;
             double wpp_est = 2.9804;
             double s1_L;
@@ -4928,36 +4973,39 @@ int main(void) {
         /* Section [2c]: Certified branch identity & overlapping bracket continuation across R*=18, 19, 22! */
         printf("\n[2c] CERTIFIED BRANCH IDENTITY & OVERLAPPING BRACKET CONTINUATION (R*=18, 19, 22)\n");
         {
-            int ok_18_19 = 1, ok_glue = 1, ok_22_19 = 1, j;
+            int ok_18_19 = (sub_ok && iso_ok), ok_glue = (sub_ok && iso_ok), ok_22_19 = (okL && okR && sub_ok), j;
             /* 1. For every j=0..79 (R*=19) and parent k=j/2 (R*=18): W_18(s) subset W_19(s) on I_j
              *    AND F_19 is strict egress on [19, inf) for tail bounds of R*=18! */
-            for (j = 0; j < 80; j++) {
-                int k = j / 2;
-                I sa = irat(2710380 + 5 * j, 10000000);
-                I sb = irat(2710380 + 5 * (j + 1), 10000000);
-                if (!affine_bracket_subset_at(&rec18[k], &rec19[j], sa) ||
-                    !affine_bracket_subset_at(&rec18[k], &rec19[j], sb) ||
-                    !verify_funnel_egress_with_tail(&rec19[j].tc, &rec18[k].tc, 19.0)) {
-                    ok_18_19 = 0; break;
+            if (ok_18_19) {
+                for (j = 0; j < 80; j++) {
+                    int k = j / 2;
+                    I sa = irat(2710380 + 5 * j, 10000000);
+                    I sb = irat(2710380 + 5 * (j + 1), 10000000);
+                    if (!affine_bracket_subset_at(&rec18[k], &rec19[j], sa) ||
+                        !affine_bracket_subset_at(&rec18[k], &rec19[j], sb) ||
+                        !verify_funnel_egress_with_tail(&rec19[j].tc, &rec18[k].tc, 19.0)) {
+                        ok_18_19 = 0; break;
+                    }
                 }
             }
             /* 2. Across all 79 internal boundaries sigma_{j+1}: W_18(sigma_{j+1}) sits inside BOTH
              *    W_{19,j}(sigma_{j+1}) AND W_{19,j+1}(sigma_{j+1}) with funnel egress into BOTH! */
-            for (j = 0; j < 79; j++) {
-                int k = j / 2;
-                I s_bdry = irat(2710380 + 5 * (j + 1), 10000000);
-                if (!affine_bracket_subset_at(&rec18[k], &rec19[j], s_bdry) ||
-                    !affine_bracket_subset_at(&rec18[k], &rec19[j + 1], s_bdry) ||
-                    !verify_funnel_egress_with_tail(&rec19[j].tc, &rec18[k].tc, 19.0) ||
-                    !verify_funnel_egress_with_tail(&rec19[j + 1].tc, &rec18[k].tc, 19.0)) {
-                    ok_glue = 0; break;
+            if (ok_glue) {
+                for (j = 0; j < 79; j++) {
+                    int k = j / 2;
+                    I s_bdry = irat(2710380 + 5 * (j + 1), 10000000);
+                    if (!affine_bracket_subset_at(&rec18[k], &rec19[j], s_bdry) ||
+                        !affine_bracket_subset_at(&rec18[k], &rec19[j + 1], s_bdry) ||
+                        !verify_funnel_egress_with_tail(&rec19[j].tc, &rec18[k].tc, 19.0) ||
+                        !verify_funnel_egress_with_tail(&rec19[j + 1].tc, &rec18[k].tc, 19.0)) {
+                        ok_glue = 0; break;
+                    }
                 }
             }
             /* 3. Endpoint R*=22 brackets at sigma_L, sigma_R: certify common R*=19 point funnel on
              *    the same narrow [wt_lo, wt_hi] bracket and prove egress into BOTH F_22 and F_{19}! */
-            {
+            if (ok_22_19) {
                 SliceRec rec22_L, rec22_R;
-                TailCert tc19_pt_L, tc19_pt_R;
                 I bg_tmp[NBG];
                 rec22_L.s_iv = sL; rec22_L.s_mid = imid(sL); rec22_L.w_mid = wtL;
                 rec22_L.s_ref = 0.0; rec22_L.dw_rad = 1e-11; rec22_L.tc = tc22_L;
@@ -4977,7 +5025,59 @@ int main(void) {
             printf("  R*=18 (40 slices) subset R*=19 (80 slices) + funnel egress: %s\n", ok_18_19 ? "PASS" : "FAIL");
             printf("  79 internal boundaries glued via W_18 subset W_{19,j} cap W_{19,j+1}: %s\n", ok_glue ? "PASS" : "FAIL");
             printf("  R*=22 (sigma_L, sigma_R) == R*=19 via common R*=19 bridge + egress: %s\n", ok_22_19 ? "PASS" : "FAIL");
+            if (ok_22_19) {
+                printf("    sigma_L=0.271038 (R*=19) source_funnel: k_dec>=");
+                print_dec_dir(tc19_pt_L.kdec, 6, 0, 0, 0);
+                printf(" rho_abs<=");
+                print_dec_dir(tc19_pt_L.rho_abs_max, 6, 0, 0, 1);
+                printf(" | hex: k_dec>=%a rho_abs<=%a\n", tc19_pt_L.kdec, tc19_pt_L.rho_abs_max);
+                printf("    sigma_R=0.271078 (R*=19) source_funnel: k_dec>=");
+                print_dec_dir(tc19_pt_R.kdec, 6, 0, 0, 0);
+                printf(" rho_abs<=");
+                print_dec_dir(tc19_pt_R.rho_abs_max, 6, 0, 0, 1);
+                printf(" | hex: k_dec>=%a rho_abs<=%a\n", tc19_pt_R.kdec, tc19_pt_R.rho_abs_max);
+            }
             if (!(ok_18_19 && ok_glue && ok_22_19)) all_ok = 0;
+
+            /* Machine-checked export of unscaled source-funnel bounds for the 9 Kaup-to-rescaled bridges
+             * (consumed and cross-checked by code/mbs_branch_cert.c and code/run_cert.sh). */
+            {
+                typedef struct {
+                    const char *label;
+                    double R_star;
+                    double kdec_exp;
+                    double rho_abs_exp;
+                    double kap_lo_exp;
+                    double kap_hi_exp;
+                    int ok_src;
+                    TailCert tc;
+                } BridgeExport;
+                BridgeExport be[9] = {
+                    { "0.271038", 19.0, 0x1.08ep-1, 0x1.178p-1, 0x1.0b2bp-1,  0x1.0b2c8p-1, ok_22_19,  tc19_pt_L  },
+                    { "0.271078", 19.0, 0x1.08ep-1, 0x1.178p-1, 0x1.0b2e8p-1, 0x1.0b3p-1,   ok_22_19,  tc19_pt_R  },
+                    { "0.200000", 22.0, 0x1.d9cp-2, 0x1.ea8p-2, 0x1.de4dp-2,  0x1.de51p-2,  ok_tab1[0], tc_tab1[0] },
+                    { "0.250000", 20.0, 0x1.018p-1, 0x1.0e2p-1, 0x1.03bcp-1,  0x1.03bd8p-1, ok_tab1[1], tc_tab1[1] },
+                    { "0.270000", 20.0, 0x1.08cp-1, 0x1.166p-1, 0x1.0ad1p-1,  0x1.0ad28p-1, ok_tab1[2], tc_tab1[2] },
+                    { "0.271000", 20.0, 0x1.092p-1, 0x1.16ep-1, 0x1.0b278p-1, 0x1.0b298p-1, ok_tab1[3], tc_tab1[3] },
+                    { "0.272000", 20.0, 0x1.096p-1, 0x1.174p-1, 0x1.0b7ep-1,  0x1.0b8p-1,   ok_tab1[4], tc_tab1[4] },
+                    { "0.300000", 18.0, 0x1.122p-1, 0x1.234p-1, 0x1.14678p-1, 0x1.14698p-1, ok_tab1[5], tc_tab1[5] },
+                    { "0.350000", 16.0, 0x1.1fap-1, 0x1.35ap-1, 0x1.2201p-1,  0x1.2203p-1,  ok_tab1[6], tc_tab1[6] }
+                };
+                int b_idx, ok_exp = 1;
+                for (b_idx = 0; b_idx < 9; b_idx++) {
+                    int b_ok = be[b_idx].ok_src &&
+                               (be[b_idx].tc.kdec >= be[b_idx].kdec_exp) &&
+                               (be[b_idx].tc.rho_abs_max <= be[b_idx].rho_abs_exp) &&
+                               isubset(be[b_idx].tc.kappa, iiv(be[b_idx].kap_lo_exp, be[b_idx].kap_hi_exp));
+                    if (!b_ok) ok_exp = 0;
+                    printf("  [BRIDGE-EXPORT] sigma0=%s R*=%.0f kdec>=%a rho_abs<=%a kap=[%a,%a]: %s\n",
+                           be[b_idx].label, be[b_idx].R_star,
+                           be[b_idx].kdec_exp, be[b_idx].rho_abs_exp,
+                           be[b_idx].kap_lo_exp, be[b_idx].kap_hi_exp,
+                           b_ok ? "PASS" : "FAIL");
+                }
+                if (!ok_exp) all_ok = 0;
+            }
         }
     }
 

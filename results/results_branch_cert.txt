@@ -15,6 +15,15 @@
   task[104] [0.368000, 0.372000] (super-Kaup, modes=1, X*=7.5): PASS | leaves=40 | min eig(R+K)>=0.3696 min eig(Mtail)>=0.05060 | hex: eig(R+K)>=0x1.7a8e1563a5c3fp-2 eig(Mtail)>=0x1.9e88df007b4ebp-5
 
 [BRIDGES] KAUP-WINDOW & TABLE-1 RESCALED BRANCH IDENTITY BRIDGES
+  [BRIDGE-IMPORT] sigma0=0.271038 R*=19 kdec>=0x1.08ep-1 rho_abs<=0x1.178p-1 kap=[0x1.0b2bp-1,0x1.0b2c8p-1]: PASS | X_hi=9.90625 kdec_src>=0.993701 rho_abs_src<=1.048569 hex(kdec_src>=0x1.fcc66f3609201p-1 rho_abs_src<=0x1.0c6efa487c2dap+0)
+  [BRIDGE-IMPORT] sigma0=0.271078 R*=19 kdec>=0x1.08ep-1 rho_abs<=0x1.178p-1 kap=[0x1.0b2e8p-1,0x1.0b3p-1]: PASS | X_hi=9.90625 kdec_src>=0.993628 rho_abs_src<=1.048492 hex(kdec_src>=0x1.fcbcd3157c81cp-1 rho_abs_src<=0x1.0c69e84d4caf7p+0)
+  [BRIDGE-IMPORT] sigma0=0.200000 R*=22 kdec>=0x1.d9cp-2 rho_abs<=0x1.ea8p-2 kap=[0x1.de4dp-2,0x1.de51p-2]: PASS | X_hi=9.84375 kdec_src>=1.034508 rho_abs_src<=1.071086 hex(kdec_src>=0x1.08d594c183a8p+0 rho_abs_src<=0x1.1232a55cf5323p+0)
+  [BRIDGE-IMPORT] sigma0=0.250000 R*=20 kdec>=0x1.018p-1 rho_abs<=0x1.0e2p-1 kap=[0x1.03bcp-1,0x1.03bd8p-1]: PASS | X_hi=10.03125 kdec_src>=1.005859 rho_abs_src<=1.055176 hex(kdec_src>=0x1.017fffffffffap+0 rho_abs_src<=0x1.0e20000000007p+0)
+  [BRIDGE-IMPORT] sigma0=0.270000 R*=20 kdec>=0x1.08cp-1 rho_abs<=0x1.166p-1 kap=[0x1.0ad1p-1,0x1.0ad28p-1]: PASS | X_hi=10.40625 kdec_src>=0.995139 rho_abs_src<=1.046354 hex(kdec_src>=0x1.fd82f90a6cc17p-1 rho_abs_src<=0x1.0bddd0e393b53p+0)
+  [BRIDGE-IMPORT] sigma0=0.271000 R*=20 kdec>=0x1.092p-1 rho_abs<=0x1.16ep-1 kap=[0x1.0b278p-1,0x1.0b298p-1]: PASS | X_hi=10.43750 kdec_src>=0.994709 rho_abs_src<=1.046297 hex(kdec_src>=0x1.fd4a81a145c72p-1 rho_abs_src<=0x1.0bda1ea3b1bc9p+0)
+  [BRIDGE-IMPORT] sigma0=0.272000 R*=20 kdec>=0x1.096p-1 rho_abs<=0x1.174p-1 kap=[0x1.0b7ep-1,0x1.0b8p-1]: PASS | X_hi=10.43750 kdec_src>=0.993815 rho_abs_src<=1.045777 hex(kdec_src>=0x1.fcd5556dbee97p-1 rho_abs_src<=0x1.0bb7fdcc9d00fp+0)
+  [BRIDGE-IMPORT] sigma0=0.300000 R*=18 kdec>=0x1.122p-1 rho_abs<=0x1.234p-1 kap=[0x1.14678p-1,0x1.14698p-1]: PASS | X_hi=9.87500 kdec_src>=0.977502 rho_abs_src<=1.038569 hex(kdec_src>=0x1.f47b42ba10556p-1 rho_abs_src<=0x1.09dfa80f07298p+0)
+  [BRIDGE-IMPORT] sigma0=0.350000 R*=16 kdec>=0x1.1fap-1 rho_abs<=0x1.35ap-1 kap=[0x1.2201p-1,0x1.2203p-1]: PASS | X_hi=9.46875 kdec_src>=0.949560 rho_abs_src<=1.022191 hex(kdec_src>=0x1.e62ccbd1b0376p-1 rho_abs_src<=0x1.05ae4e8d830fep+0)
   Kaup endpoints (sigma_L=0.271038, sigma_R=0.271078) == rescaled cover: PASS
   7 Table-1 amplitudes (0.200..0.350) == rescaled cover: PASS
 
